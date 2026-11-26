@@ -7,6 +7,8 @@ import { parseOmnisearchHideExcluded } from "./sources";
 const TICK_MS = 2000;
 
 export default class SearchSyncPlugin extends Plugin {
+  private unloaded = false;
+
   async onload(): Promise<void> {
     const { vault } = this.app;
     const configDir = vault.configDir;
@@ -56,8 +58,15 @@ export default class SearchSyncPlugin extends Plugin {
     });
 
     this.app.workspace.onLayoutReady(() => {
+      // registerInterval on an unloaded component would leak the timer.
+      if (this.unloaded) return;
       void tick();
       this.registerInterval(window.setInterval(() => void tick(), TICK_MS));
     });
+  }
+
+  onunload(): void {
+    // Never touch filters here: unload is not a request to remove them.
+    this.unloaded = true;
   }
 }
