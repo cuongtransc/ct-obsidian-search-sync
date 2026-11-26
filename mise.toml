@@ -1,0 +1,48 @@
+min_version = "2026.9.0"
+
+[settings]
+experimental = true # [deps] is experimental
+
+[tools]
+node = "22.22"
+
+[deps.npm]
+auto = true
+run = "npm ci"
+
+[tasks.dev]
+description = "Rebuild main.js on change while developing in a vault"
+run = "npm run dev"
+
+[tasks.build]
+description = "Produce dist/ (main.js + manifest.json) for install"
+run = "npm run build"
+
+[tasks.test]
+description = "Fast unit tests for the sync logic"
+run = "npm run test"
+
+[tasks.typecheck]
+description = "Catch type errors before they reach the bundle"
+run = "npx tsc -noEmit -skipLibCheck"
+
+[tasks."ci:fast"]
+description = "Inner-loop gate: types and unit tests"
+run = ["mise run typecheck", "mise run test"]
+
+[tasks.ci]
+description = "Change gate: types, tests and a production build"
+run = ["mise run typecheck", "mise run test", "mise run build"]
+
+[tasks."ci:full"]
+description = "Full gate (no slow suites here, same as ci)"
+run = ["mise run typecheck", "mise run test", "mise run build"]
+
+[tasks.clean]
+description = "Delete build output and installed dependencies"
+run = "rm -rf dist node_modules"
+
+[tasks."ext:install"]
+description = "Install the built plugin into this machine's Obsidian vaults"
+depends = ["build"]
+run = "obsidian-plugin-install"

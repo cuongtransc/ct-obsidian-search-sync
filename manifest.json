@@ -1,0 +1,9 @@
+{
+	"id": "ct-search-sync",
+	"name": "CT Search Sync",
+	"version": "0.1.0",
+	"minAppVersion": "1.4.0",
+	"description": "Sync Notebook Navigator hidden folders to Obsidian Excluded files so Omnisearch hides them.",
+	"author": "Cuong Tran",
+	"isDesktopOnly": false
+}
