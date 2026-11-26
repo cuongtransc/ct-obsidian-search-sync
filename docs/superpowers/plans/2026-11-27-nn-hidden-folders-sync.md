@@ -6,7 +6,7 @@
 
 **Architecture:** Pure modules for pattern conversion, merging, parsing and user-visible text; a dependency-injected sync runner holding all state rules (busy guard, pending state, pause, warn-once); a thin `main.ts` that polls NN's `data.json` mtime every 2 s and registers two commands. Tests compare generated regexes against a port of NN 3.5.3's matcher and Obsidian 1.15.1's filter parsing.
 
-**Tech Stack:** TypeScript 5.9.3, esbuild 0.27.2, vitest 4.1.11, obsidian typings 1.11.0, mise, Node 24.22.3.
+**Tech Stack:** TypeScript 5.9.3, esbuild 0.27.2, vitest 4.1.11, obsidian typings 1.11.0, mise, Node 22.22.
 
 **Spec:** `docs/superpowers/specs/2026-11-27-nn-hidden-folders-sync-design.md`
 
