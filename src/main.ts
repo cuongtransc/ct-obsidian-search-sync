@@ -31,6 +31,8 @@ export default class SearchSyncPlugin extends Plugin {
       // Internal Obsidian API: no typings.
       getFilters: () => (vault as any).getConfig("userIgnoreFilters"),
       setFilters: (filters) => (vault as any).setConfig("userIgnoreFilters", filters),
+      // Obsidian 1.15.1: saveConfig() is async and writes app.json immediately.
+      flushFilters: () => (vault as any).saveConfig(),
       loadData: () => this.loadData(),
       saveData: (data) => this.saveData(data),
       warn: (entry) => console.warn("ct-search-sync: skipped NN hidden folder entry", entry),

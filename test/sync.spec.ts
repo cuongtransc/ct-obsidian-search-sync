@@ -5,17 +5,22 @@ function fake(hidden: string[] | null, filters: unknown, data: unknown = null) {
   const s = {
     hidden, filters, data: data as unknown, writes: 0, warned: [] as string[], errors: 0,
     failWrite: 0, failSaveAt: 0, saveCalls: 0, hangSave: false,
+    flushes: 0, failFlush: 0, log: [] as string[],
   };
   const deps: SyncDeps = {
     readHidden: async () => s.hidden,
     getFilters: () => s.filters,
-    setFilters: (f) => { if (s.failWrite > 0) { s.failWrite--; throw new Error("CANARY-write"); } s.filters = f; s.writes++; },
+    setFilters: (f) => { if (s.failWrite > 0) { s.failWrite--; throw new Error("CANARY-write"); } s.filters = f; s.writes++; s.log.push("setFilters"); },
     loadData: async () => s.data,
     saveData: (d: PluginData) => {
       if (s.hangSave) return new Promise<void>(() => {});
       s.saveCalls++;
       if (s.saveCalls === s.failSaveAt) return Promise.reject(new Error("CANARY-save"));
-      s.data = structuredClone(d); return Promise.resolve();
+      s.data = structuredClone(d); s.log.push(`save(${d.managed.length},${d.paused})`); return Promise.resolve();
+    },
+    flushFilters: () => {
+      if (s.failFlush > 0) { s.failFlush--; return Promise.reject(new Error("CANARY-flush")); }
+      s.flushes++; s.log.push("flush"); return Promise.resolve();
     },
     warn: (e) => s.warned.push(e),
     logError: () => { s.errors++; },
@@ -113,6 +118,26 @@ describe("sync", () => {
     expect(s.data).toEqual({ managed: [T], paused: false });
     expect(await run.remove()).toEqual({ kind: "removed", count: 1 });
     expect(s.filters).toEqual([]);
+  });
+
+  test("flushes Excluded files after setFilters and before the final save", async () => {
+    const { s, run } = fake(["tmp*"], [A], { managed: [A], paused: false });
+    expect(await run.sync()).toEqual({ kind: "written", count: 1 });
+    expect(s.log).toEqual(["save(2,false)", "setFilters", "flush", "save(1,false)"]);
+    expect(s.flushes).toBe(1);
+  });
+
+  test("flush failure: error, managed stays at pending union, next run converges", async () => {
+    const { s, run } = fake(["tmp*"], [A], { managed: [A], paused: false });
+    s.failFlush = 1;
+    const r = await run.sync();
+    expect(r).toEqual({ kind: "error" });
+    expect(JSON.stringify(r)).not.toContain("CANARY");
+    expect(s.errors).toBe(1);
+    expect(s.data).toEqual({ managed: [A, T], paused: false });
+    expect(await run.sync()).toEqual({ kind: "written", count: 1 });
+    expect(s.filters).toEqual([T]);
+    expect(s.data).toEqual({ managed: [T], paused: false });
   });
 
   test("errors are logged, never returned as text", async () => {

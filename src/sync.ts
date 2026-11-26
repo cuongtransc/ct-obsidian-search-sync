@@ -6,6 +6,8 @@ export interface SyncDeps {
   readHidden(): Promise<string[] | null>;
   getFilters(): unknown;
   setFilters(filters: string[]): void;
+  /** Writes Excluded files to disk now (setFilters only schedules a debounced save). */
+  flushFilters(): Promise<void>;
   loadData(): Promise<unknown>;
   saveData(data: PluginData): Promise<void>;
   warn(entry: string): void;
@@ -69,6 +71,7 @@ export function createSyncRunner(deps: SyncDeps) {
     const pending = [...new Set([...data.managed, ...managed])];
     if (!sameList(pending, data.managed)) await save({ managed: pending, paused: false });
     deps.setFilters(filters);
+    await deps.flushFilters();
     await save({ managed, paused: false });
     return { kind: "written", count: managed.length };
   }
@@ -97,6 +100,7 @@ export function createSyncRunner(deps: SyncDeps) {
         const { filters } = mergeFilters(current, data.managed, []);
         const count = data.managed.filter((m) => current.includes(m)).length;
         deps.setFilters(filters);
+        await deps.flushFilters();
         await save({ managed: [], paused: true });
         return { kind: "removed", count };
       }),
