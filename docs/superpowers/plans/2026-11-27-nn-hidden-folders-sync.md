@@ -608,3 +608,96 @@ test("omnisearch reminder once, only when off and filters exist", () => {
 - [ ] **Step 4: Ask the user** to search Omnisearch for a term inside each hidden folder without reindexing, then unhide one in NN and search again, then restart Obsidian and confirm the filters are still present (startup must not wipe them: re-run the Step 3 `jq` on `app.json`). Expected: absent while hidden, present after unhide, filters intact after restart. If the accented folder stays visible (NFC open item) or any step fails, stop and report; do not patch.
 - [ ] **Step 5: Write `README.md`:** purpose; requirement (Omnisearch `Respect Obsidian's "Excluded Files"`); what is synced (active profile `hiddenFolders`, read from NN's saved settings); side effect on core Search/Graph/Quick Switcher; the two commands and pause behaviour; disabling leaves filters until *Remove synced filters*.
 - [ ] **Step 6: Commit** `git add README.md docs/superpowers/specs && git commit -m "docs: README and real-run results"`
+
+### Task 7: Reindex unhidden folders in Omnisearch (amendment 2026-11-27, runs before Task 6 resumes)
+
+Spec section "Unhide reindex". Real run showed hide → restart → unhide leaves notes out of Omnisearch until restart/reindex.
+
+**Files:**
+- Create: `src/reindex.ts`, `test/reindex.spec.ts`
+- Modify: `src/sync.ts` (new dep `onReleased`), `test/sync.spec.ts` (fake gains the dep + new tests only), `src/main.ts`
+
+**Interfaces:**
+- Produces in `src/reindex.ts` (no `obsidian` import):
+  - `compileFilter(filter: string): RegExp | null` — Obsidian 1.15.1 parsing: trim; empty → null; `/body/` (length > 2) → `new RegExp(body, "i")`; else `new RegExp("^" + escape(entry), "i")` with escape `/[.*+?^${}()|[\]\\]/g`; a throwing RegExp → null.
+  - `filesToReindex(paths: readonly string[], released: readonly string[], isIgnored: (path: string) => boolean): string[]` — paths (input order) matching at least one compiled released filter and for which `isIgnored(path)` is false.
+- Adds to `SyncDeps`: `onReleased(regexes: string[]): void` — called at most once per run, only with a non-empty list, only after the final `saveData` resolved. Sync: `released = prevManaged.filter(r => !managed.includes(r) && !filters.includes(r))`. Remove: `released = prevManaged.filter(r => !filters.includes(r))`.
+
+- [ ] **Step 1: Write the failing tests.** `test/reindex.spec.ts`:
+
+```ts
+import { compileFilter, filesToReindex } from "../src/reindex";
+
+test("compileFilter follows Obsidian parsing", () => {
+  expect(compileFilter("/^a\\//")!.test("A/x.md")).toBe(true);
+  expect(compileFilter("Templates/")!.test("templates/x.md")).toBe(true);
+  expect(compileFilter("Templates/")!.test("x/Templates/y.md")).toBe(false);
+  expect(compileFilter("   ")).toBeNull();
+  expect(compileFilter("/[/")).toBeNull();
+});
+
+test("files under a released regex that are no longer ignored", () => {
+  const paths = ["02-Dev/a.md", "02-Dev/sub/b.md", "Other/c.md", "02-Dev/private/d.md"];
+  const ignored = (p: string) => p.startsWith("02-Dev/private/");
+  expect(filesToReindex(paths, ["/^02-Dev\\//"], ignored)).toEqual(["02-Dev/a.md", "02-Dev/sub/b.md"]);
+});
+
+test("nothing released → nothing", () => {
+  expect(filesToReindex(["a/b.md"], [], () => false)).toEqual([]);
+});
+
+test("invalid released regex is skipped", () => {
+  expect(filesToReindex(["a/b.md"], ["/[/", "/^a\\//"], () => false)).toEqual(["a/b.md"]);
+});
+```
+
+In `test/sync.spec.ts`: add `released: [] as string[][]` to the fake state and `onReleased: (r) => s.released.push(r)` to its deps (no other change to existing code), then add:
+
+```ts
+describe("onReleased", () => {
+  test("reports regexes dropped from a shrunk set, once, after saving", async () => {
+    const { s, run } = fake(["archive", "tmp*"], []);
+    await run.sync();
+    expect(s.released).toEqual([]);
+    s.hidden = ["tmp*"];
+    await run.sync();
+    expect(s.released).toEqual([[A]]);
+    await run.sync();
+    expect(s.released).toEqual([[A]]);
+  });
+
+  test("remove releases every managed regex", async () => {
+    const { s, run } = fake(["archive"], ["u/"]);
+    await run.sync();
+    await run.remove();
+    expect(s.released).toEqual([[A]]);
+  });
+
+  test("not called when the final save fails; the converging run reports it", async () => {
+    const { s, run } = fake(["tmp*"], [A], { managed: [A], paused: false });
+    s.failSaveAt = 2;
+    expect(await run.sync()).toEqual({ kind: "error" });
+    expect(s.released).toEqual([]);
+    await run.sync();
+    expect(s.released).toEqual([[A]]);
+  });
+
+  test("a user-owned regex is never released", async () => {
+    const { s, run } = fake(["archive"], [A]);
+    await run.sync();
+    s.hidden = [];
+    await run.sync();
+    expect(s.released).toEqual([]);
+  });
+});
+```
+
+(If `failSaveAt` indices in the existing fake count differently, keep the test's intent — pending-union save succeeds, final save rejects — and say so in the report.)
+
+- [ ] **Step 2: Run** `npx vitest run test/reindex.spec.ts test/sync.spec.ts` — Expected: FAIL (module not found / `onReleased` never called).
+- [ ] **Step 3: Implement** `src/reindex.ts` per Interfaces; add `onReleased` to `SyncDeps` and call it per the rule above in `sync` and `remove`.
+- [ ] **Step 4: Wire `main.ts`.** `onReleased: (regexes) => void reindex(regexes)` where `reindex`: `idx = (this.app as any).plugins?.plugins?.omnisearch?.notesIndexer`; if `flagNoteForReindex` or `refreshIndex` is not a function → `console.warn("ct-search-sync: Omnisearch reindex API not found; restart Obsidian to re-index unhidden folders")` once per session and return. Else `files = vault.getFiles()`; `paths = new Set(filesToReindex(files.map(f => f.path), regexes, p => (this.app.metadataCache as any).isUserIgnored?.(p) ?? false))`; `flagNoteForReindex(f)` for each file in the set; if the set is non-empty `await idx.refreshIndex()`. Wrap in try/catch → `console.error("ct-search-sync:", err)`. Never log file paths.
+- [ ] **Step 5: Run** `mise run ci` — Expected: all tests PASS, tsc clean, esbuild OK.
+- [ ] **Step 6: Commit** `git add src/reindex.ts src/sync.ts src/main.ts test/reindex.spec.ts test/sync.spec.ts && git commit -m "feat: reindex unhidden folders in Omnisearch"`
+
+Task 6 addition (real run): after Task 7 is deployed, unhide a folder that was hidden at Obsidian startup and search without restarting — notes must reappear within a few seconds.

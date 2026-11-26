@@ -19,7 +19,9 @@ Excluded files entries are never changed.
 
 - In: `hiddenFolders` of NN's active vault profile.
 - Out: NN hidden file names, tags, properties; changing Omnisearch settings;
-  reindexing Omnisearch.
+  a full Omnisearch reindex.
+- In (amended 2026-11-27 after the real run, user decision): when a folder is
+  unhidden, ask Omnisearch to index the files it releases (see "Unhide reindex").
 - Side effect, accepted: Excluded files also hides these notes from Obsidian's
   core Search, Graph, Quick Switcher and link suggestions.
 - Privacy (user rule): the plugin and every check read configuration only, never
@@ -138,6 +140,28 @@ shape → refuse to write (see Error handling).
 - *Remove synced filters* — removes `managed` from `userIgnoreFilters`, clears
   it, sets `paused = true` so the next tick does not re-add them. *Sync now*
   resumes. Disabling the plugin leaves filters in place (README).
+
+### Unhide reindex (amended 2026-11-27)
+
+Observed in the real run (test-vault, Omnisearch 1.32.0): hide → restart →
+unhide leaves the folder's notes out of Omnisearch results. `isFileIndexable`
+drops ignored files at startup indexing, and Omnisearch does not react to
+`userIgnoreFilters` changes; only a file change, a restart or a manual reindex
+brings them back. Hiding works immediately (search-time filter).
+
+Probed API (`omnisearch/main.js`): the plugin instance has
+`notesIndexer.flagNoteForReindex(file: TFile)` and
+`notesIndexer.refreshIndex()`, which re-adds every flagged file that still
+exists. The public `api.refreshIndex` calls the same method.
+
+Rule: after a run that drops regexes from `managed` (sync with a shrunk set, or
+*Remove synced filters*) has flushed `app.json` and saved plugin data, the
+runner reports the released regexes. `main.ts` takes every vault file whose
+path matches a released regex (Obsidian's parsing: `/body/` → `RegExp(body, "i")`)
+and that `metadataCache.isUserIgnored` no longer ignores, flags each one and
+calls `refreshIndex()` once. If Omnisearch or either method is missing, it does
+nothing (one `console.warn` per session). Errors go to `console.error`. No
+Notice. File paths are processed in memory and never logged.
 
 ## Error handling
 
