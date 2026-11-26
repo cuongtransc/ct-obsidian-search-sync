@@ -42,7 +42,7 @@ Disabling the plugin leaves the filters in place.
 ```
 mise run test
 mise run ci
-mise run deploy   # copies the build to the test-vault test vault only
+mise run ext:install   # installs into this machine's vault list; add `-- --vault <path>` for one vault
 ```
 
 ## Tested with

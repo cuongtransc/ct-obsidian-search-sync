@@ -1,47 +1,48 @@
-min_version = "2024.12.0"
+min_version = "2026.9.0"
+
+[settings]
+experimental = true # [deps] is experimental
 
 [tools]
 node = "22.22"
 
-[tasks.install]
-description = "Install dependencies"
-sources = ["package.json"]
-outputs = ["node_modules/.package-lock.json"]
-run = "npm install"
+[deps.npm]
+auto = true
+run = "npm ci"
 
-[tasks.test]
-description = "Run tests"
-depends = ["install"]
-run = "npm run test"
+[tasks.dev]
+description = "Rebuild main.js on change while developing in a vault"
+run = "npm run dev"
 
 [tasks.build]
-description = "Production build"
-depends = ["install"]
-sources = ["src/**/*.ts", "scripts/esbuild.config.mjs", "tsconfig.json"]
-outputs = ["dist/main.js"]
+description = "Produce dist/ (main.js + manifest.json) for install"
 run = "npm run build"
 
+[tasks.test]
+description = "Fast unit tests for the sync logic"
+run = "npm run test"
+
+[tasks.typecheck]
+description = "Catch type errors before they reach the bundle"
+run = "npx tsc -noEmit -skipLibCheck"
+
+[tasks."ci:fast"]
+description = "Inner-loop gate: types and unit tests"
+run = ["mise run typecheck", "mise run test"]
+
 [tasks.ci]
-description = "Test + build"
-depends = ["test", "build"]
+description = "Change gate: types, tests and a production build"
+run = ["mise run typecheck", "mise run test", "mise run build"]
 
-[tasks.deploy]
-description = "Copy the built plugin into local Obsidian plugin folders."
+[tasks."ci:full"]
+description = "Full gate (no slow suites here, same as ci)"
+run = ["mise run typecheck", "mise run test", "mise run build"]
+
+[tasks.clean]
+description = "Delete build output and installed dependencies"
+run = "rm -rf dist node_modules"
+
+[tasks."ext:install"]
+description = "Install the built plugin into this machine's Obsidian vaults"
 depends = ["build"]
-run = """
-set -eu
-plugin=".obsidian/plugins/ct-search-sync"
-
-# Target vaults — one path per line. Add/remove freely; blank lines and
-# '#' comments are ignored. $HOME expands (heredoc delimiter is unquoted).
-while IFS= read -r vault; do
-  case "$vault" in ''|'#'*) continue ;; esac
-  [ -d "$vault" ] || { echo "deploy: vault not found: $vault" >&2; exit 1; }
-  dir="$vault/$plugin"
-  mkdir -p "$dir"
-  cp dist/main.js dist/manifest.json "$dir/"
-  echo "deployed -> $dir"
-done <<EOF
-$HOME/vaults/test-vault
-EOF
-"""
+run = "obsidian-plugin-install"
