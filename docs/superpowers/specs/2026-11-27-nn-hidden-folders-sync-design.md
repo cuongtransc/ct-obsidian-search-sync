@@ -163,6 +163,17 @@ calls `refreshIndex()` once. If Omnisearch or either method is missing, it does
 nothing (one `console.warn` per session). Errors go to `console.error`. No
 Notice. File paths are processed in memory and never logged.
 
+### Show hidden items (amended 2026-11-27, user decision)
+
+NN's "show hidden items" toggle (`showHiddenItems`) is a per-device UX
+preference persisted through `app.saveLocalStorage("notebook-navigator-ux-preferences", {...})`
+(probed in NN 3.5.3: `updateUXPreference` → `persistUXPreferences` → `ge.set` →
+`app.saveLocalStorage`). Rule: each tick, if
+`app.loadLocalStorage("notebook-navigator-ux-preferences")?.showHiddenItems === true`,
+the hidden list is treated as `[]`, so every managed filter is released (and
+re-indexed per "Unhide reindex"); when it turns off, the filters return.
+Any other value (missing, malformed) means "not showing".
+
 ## Error handling
 
 - NN `data.json` missing, unparseable, or without the expected shape →
