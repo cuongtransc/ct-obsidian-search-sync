@@ -4,7 +4,7 @@ min_version = "2026.9.0"
 experimental = true # [deps] is experimental
 
 [tools]
-node = "22.22"
+node = "24.22.3"
 
 [deps.npm]
 auto = true
