@@ -163,6 +163,36 @@ describe("remove / resume", () => {
     expect(s.data).toEqual({ managed: [A], paused: false });
   });
 
+  test("remove persists pause before removing filters, then flushes", async () => {
+    const { s, run } = fake(["archive"], ["u/"]);
+    await run.sync();
+    s.log = [];
+    expect(await run.remove()).toEqual({ kind: "removed", count: 1 });
+    expect(s.log).toEqual(["save(1,true)", "setFilters", "flush", "save(0,true)"]);
+  });
+
+  test("remove: final save fails → error, filters removed, next sync stays paused", async () => {
+    const { s, run } = fake(["archive"], ["u/"]);
+    await run.sync(); // saves 1 (pending) and 2 (final)
+    s.failSaveAt = 4; // pause save (3) succeeds, final save (4) rejects
+    expect(await run.remove()).toEqual({ kind: "error" });
+    expect(s.filters).toEqual(["u/"]);
+    expect(s.data).toEqual({ managed: [A], paused: true });
+    expect(await run.sync()).toEqual({ kind: "paused" });
+    expect(s.filters).toEqual(["u/"]);
+  });
+
+  test("remove: pause save fails → error, filters untouched", async () => {
+    const { s, run } = fake(["archive"], ["u/"]);
+    await run.sync();
+    s.failSaveAt = 3; // pause save rejects
+    const writes = s.writes;
+    expect(await run.remove()).toEqual({ kind: "error" });
+    expect(s.filters).toEqual(["u/", A]);
+    expect(s.writes).toBe(writes);
+    expect(s.data).toEqual({ managed: [A], paused: false });
+  });
+
   test("paused state survives a restart", async () => {
     const { run } = fake(["archive"], [], { managed: [], paused: true });
     expect(await run.sync()).toEqual({ kind: "paused" });

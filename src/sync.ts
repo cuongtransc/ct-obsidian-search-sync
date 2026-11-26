@@ -99,6 +99,8 @@ export function createSyncRunner(deps: SyncDeps) {
         if (current === "invalid") return { kind: "unreadable", what: "app-config" };
         const { filters } = mergeFilters(current, data.managed, []);
         const count = data.managed.filter((m) => current.includes(m)).length;
+        // Persist the pause first: if a later step fails, the next tick must not re-add filters.
+        await save({ managed: data.managed, paused: true });
         deps.setFilters(filters);
         await deps.flushFilters();
         await save({ managed: [], paused: true });
