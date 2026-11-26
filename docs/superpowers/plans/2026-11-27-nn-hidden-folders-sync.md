@@ -26,6 +26,7 @@
   - Sync now: `CT Search Sync: <n> folder filter(s) synced.`
   - Remove: `CT Search Sync: removed <n> synced filter(s).`
 - Invalid NN entry: `console.warn("ct-search-sync: skipped NN hidden folder entry", entry)` once per distinct entry per session.
+- Privacy (user rule): never read note content (`.md` files, folder listings of notes) in any vault. Real runs happen only in `~/vaults/test-vault`; the agent reads only `.obsidian/app.json` and `.obsidian/plugins/*` there; anything needing note content (search results, folder names) is done and reported by the user.
 - Checks: `mise run test` while working, `mise run ci` (test + build) once at the end.
 
 ## Review Focus
