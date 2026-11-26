@@ -1,7 +1,7 @@
 import { Notice, Plugin } from "obsidian";
 import { createSyncRunner, type SyncResult } from "./sync";
 import { createNotifier } from "./notices";
-import { createNnReader } from "./nn-reader";
+import { createNnReader, createHiddenSource } from "./nn-reader";
 import { parseOmnisearchHideExcluded } from "./sources";
 import { filesToReindex } from "./reindex";
 
@@ -44,7 +44,9 @@ export default class SearchSyncPlugin extends Plugin {
 
     const notifier = createNotifier((msg) => new Notice(msg), configDir);
     const runner = createSyncRunner({
-      readHidden: createNnReader(vault.adapter, nnPath),
+      // Internal Obsidian API: per-device NN UX preferences, read every tick.
+      readHidden: createHiddenSource(createNnReader(vault.adapter, nnPath), () =>
+        (this.app as any).loadLocalStorage("notebook-navigator-ux-preferences")),
       // Internal Obsidian API: no typings.
       getFilters: () => (vault as any).getConfig("userIgnoreFilters"),
       setFilters: (filters) => (vault as any).setConfig("userIgnoreFilters", filters),

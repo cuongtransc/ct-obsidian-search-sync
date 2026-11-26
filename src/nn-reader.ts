@@ -1,4 +1,4 @@
-import { parseNnHiddenFolders } from "./sources";
+import { parseNnHiddenFolders, parseNnShowHiddenItems } from "./sources";
 
 export interface NnFs {
   stat(path: string): Promise<{ mtime: number } | null>;
@@ -21,5 +21,17 @@ export function createNnReader(fs: NnFs, path: string): () => Promise<string[] |
     const list = parseNnHiddenFolders(await fs.read(path));
     if (list !== null) cached = { mtime: stat.mtime, list };
     return list;
+  };
+}
+
+/** NN's per-device "show hidden items" on → hidden list is empty; missing source stays null. */
+export function createHiddenSource(
+  readList: () => Promise<string[] | null>,
+  loadUxPreferences: () => unknown,
+): () => Promise<string[] | null> {
+  return async () => {
+    const list = await readList();
+    if (list === null) return null;
+    return parseNnShowHiddenItems(loadUxPreferences()) ? [] : list;
   };
 }

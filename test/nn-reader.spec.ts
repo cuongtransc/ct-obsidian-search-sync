@@ -1,4 +1,4 @@
-import { createNnReader } from "../src/nn-reader";
+import { createNnReader, createHiddenSource } from "../src/nn-reader";
 
 const PATH = ".obsidian/plugins/notebook-navigator/data.json";
 const nn = (hidden: string[]) =>
@@ -55,5 +55,25 @@ describe("createNnReader", () => {
     expect(await read()).toEqual(["a"]);
     expect(await read()).toEqual(["a"]);
     expect(s.reads).toBe(2);
+  });
+});
+
+describe("createHiddenSource", () => {
+  const list = async () => ["a", "b"];
+  test("toggle off → reader's list", async () => {
+    expect(await createHiddenSource(list, () => ({ showHiddenItems: false }))()).toEqual(["a", "b"]);
+  });
+  test("toggle on → []", async () => {
+    expect(await createHiddenSource(list, () => ({ showHiddenItems: true }))()).toEqual([]);
+  });
+  test("reader null → null even when toggle on", async () => {
+    expect(await createHiddenSource(async () => null, () => ({ showHiddenItems: true }))()).toBeNull();
+  });
+  test("toggle read on every call", async () => {
+    let prefs: unknown = { showHiddenItems: false };
+    const src = createHiddenSource(list, () => prefs);
+    expect(await src()).toEqual(["a", "b"]);
+    prefs = { showHiddenItems: true };
+    expect(await src()).toEqual([]);
   });
 });

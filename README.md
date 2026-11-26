@@ -22,6 +22,10 @@ Notebook Navigator hides folders only in its own tree. This plugin copies the ac
 
 Omnisearch ignores Excluded-files changes after startup, so on unhide the plugin asks Omnisearch to re-index the released files. This uses Omnisearch internals. If they are unavailable, the plugin shows a notice to restart Obsidian.
 
+## Show hidden items
+
+When Notebook Navigator's "show hidden items" toggle is on, the plugin treats the hidden-folder list as empty: all managed filters are released and the results are re-indexed, so they reappear after a few seconds. The toggle is per device. Turning it off hides them again immediately.
+
 ## Side effects
 
 Excluded files also apply to core Search, Graph view, Quick Switcher and link suggestions. Hidden folders vanish from those too.

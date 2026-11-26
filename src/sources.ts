@@ -20,6 +20,10 @@ export function parseNnHiddenFolders(text: string | null): string[] | null {
   return [...profile.hiddenFolders];
 }
 
+export function parseNnShowHiddenItems(value: unknown): boolean {
+  return isRecord(value) && !Array.isArray(value) && value.showHiddenItems === true;
+}
+
 export function parseOmnisearchHideExcluded(plugins: unknown): boolean | null {
   if (!isRecord(plugins)) return null;
   const omnisearch = plugins.omnisearch;

@@ -1,4 +1,4 @@
-import { parseNnHiddenFolders, parseOmnisearchHideExcluded, parseFilters, parsePluginData } from "../src/sources";
+import { parseNnShowHiddenItems, parseNnHiddenFolders, parseOmnisearchHideExcluded, parseFilters, parsePluginData } from "../src/sources";
 
 const nn = (o: unknown) => JSON.stringify(o);
 
@@ -45,4 +45,16 @@ describe("parsePluginData", () => {
   test("valid", () => expect(parsePluginData({ managed: ["/^a\\//"], paused: true })).toEqual({ managed: ["/^a\\//"], paused: true }));
   test.each([[{}], [{ managed: "x", paused: false }], [{ managed: [1], paused: false }], [{ managed: [] }], ["x"]])(
     "%j → invalid", (v) => expect(parsePluginData(v)).toBe("invalid"));
+});
+
+describe("parseNnShowHiddenItems", () => {
+  test("true only when showHiddenItems === true", () => {
+    expect(parseNnShowHiddenItems({ showHiddenItems: true, includeDescendantNotes: false })).toBe(true);
+  });
+  test.each([
+    ["null", null], ["undefined", undefined], ["string", "x"], ["array", [true]], ["empty object", {}],
+    ["false", { showHiddenItems: false }], ['"true" string', { showHiddenItems: "true" }], ["1", { showHiddenItems: 1 }],
+  ])("%s → false", (_n, v) => {
+    expect(parseNnShowHiddenItems(v)).toBe(false);
+  });
 });
