@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** An Obsidian plugin that mirrors Notebook Navigator's active-profile `hiddenFolders` into Obsidian's `userIgnoreFilters`, so Omnisearch (with `hideExcluded`) stops showing notes from hidden folders.
+**Goal:** An Obsidian plugin that mirrors Notebook Navigator's active-profile `hiddenFolders` (read from NN's persisted `data.json`) into Obsidian's `userIgnoreFilters`, so Omnisearch (with `hideExcluded`) stops showing notes from hidden folders.
 
-**Architecture:** Two pure modules (`pattern.ts`: NN entry → `/regex/`; `merge.ts`: merge with user filters), one module reading other plugins' in-memory settings (`sources.ts`), one dependency-injected orchestrator (`sync.ts`), and a thin `main.ts` that polls every 2 s and registers two commands. Tests compare generated regexes against a port of NN 3.5.3's matcher and Obsidian 1.15.1's filter parsing.
+**Architecture:** Pure modules for pattern conversion, merging, parsing and user-visible text; a dependency-injected sync runner holding all state rules (busy guard, pending state, pause, warn-once); a thin `main.ts` that polls NN's `data.json` mtime every 2 s and registers two commands. Tests compare generated regexes against a port of NN 3.5.3's matcher and Obsidian 1.15.1's filter parsing.
 
 **Tech Stack:** TypeScript 5.9.3, esbuild 0.27.2, vitest 4.1.11, obsidian typings 1.11.0, mise, Node 22.22.
 
@@ -13,48 +13,81 @@
 ## Global Constraints
 
 - Repo: `ct-obsidian-search-sync`, branch `feat/initial`. Conventional commits (`feat:`, `test:`, `chore:`, `docs:`).
-- Plugin id `ct-search-sync`, name `CT Search Sync`, version `0.1.0`, `minAppVersion` `1.4.0`, `isDesktopOnly: false`, author `Cuong Tran`, license MIT.
-- Dependencies pinned exactly (no `^`, no `latest`), `package-lock.json` committed (DEP-001): `obsidian 1.11.0`, `vitest 4.1.11`, `typescript 5.9.3`, `esbuild 0.27.2`, `builtin-modules 5.0.0`, `tslib 2.8.1`, `@types/node 24.10.4`. Run `osv-scanner --lockfile package-lock.json` after the first install (DEP-002); findings stop the task.
-- Only `src/main.ts` imports `obsidian`. `pattern.ts`, `merge.ts`, `sources.ts`, `sync.ts` take plain values or an injected `SyncDeps`, so tests need no Obsidian mock.
-- Every generated filter is a string `"/" + body + "/"`; `body` always ends in `\/`; literal text escaped with `escapeRegex(s) = s.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&")`, exported from `src/lib/pattern.ts`.
-- Internal Obsidian APIs used, all behind `any` casts in `main.ts` only: `app.vault.getConfig("userIgnoreFilters")`, `app.vault.setConfig("userIgnoreFilters", string[])`, `app.plugins.plugins[id].settings`.
-- Plugin data (`this.saveData`) shape: `{ managed: string[] }`. Missing or malformed → `{ managed: [] }`.
-- Notice copy (exact, English):
-  - no source: `CT Search Sync: Notebook Navigator settings not found — nothing synced.`
-  - Omnisearch off: `CT Search Sync: enable Omnisearch "Respect Obsidian's Excluded files" to hide synced folders.`
-  - write error: `CT Search Sync: could not update Excluded files — <message>`
-  - Sync now: `CT Search Sync: <n> folder filter(s) synced.`
-  - Remove: `CT Search Sync: removed <n> synced filter(s).`
-- Invalid NN entry: `console.warn("ct-search-sync: skipped NN hidden folder entry", entry)` once per distinct entry per session.
-- Privacy (user rule): never read note content (`.md` files, folder listings of notes) in any vault. Real runs happen only in `~/vaults/test-vault`; the agent reads only `.obsidian/app.json` and `.obsidian/plugins/*` there; anything needing note content (search results, folder names) is done and reported by the user.
+- Privacy (user rule): never read note content (`.md` files, folder listings of notes) in any vault. Real runs only in `~/vaults/test-vault`; the agent reads only `.obsidian/app.json` and `.obsidian/plugins/*` there; anything needing note content (search results, folder names) is done and reported by the user. Fixtures are synthetic: the real hidden-folder corpus is empty (NN `data.json` has `hiddenFolders: []`, `app.json` has no `userIgnoreFilters`).
+- Plugin id `ct-search-sync`, name `CT Search Sync`, version `0.1.0`, `minAppVersion` `1.4.0`, `isDesktopOnly: false`, author `Cuong Tran`, license MIT — pinned by `test/repo.spec.ts`.
+- Dependencies pinned exactly (no `^`, `~`, `latest`), `package-lock.json` committed (DEP-001): `obsidian 1.11.0`, `vitest 4.1.11`, `typescript 5.9.3`, `esbuild 0.27.2`, `builtin-modules 5.0.0`, `tslib 2.8.1`, `@types/node 24.10.4`. Run `osv-scanner --lockfile package-lock.json` after the first install (DEP-002); findings stop the task. Pins checked by `test/repo.spec.ts`.
+- Only `src/main.ts` imports `obsidian` (checked by `test/repo.spec.ts`). Internal Obsidian APIs (`vault.getConfig`, `vault.setConfig`, `app.plugins.plugins`) are used only in `main.ts`, behind `any` casts.
+- Generated filter = `"/" + body + "/"`, `body` ends in `\/`; literal text escaped with `escapeRegex(s) = s.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&")` from `src/lib/pattern.ts`.
+- NN source file: `${configDir}/plugins/notebook-navigator/data.json`, read via `app.vault.adapter`; never read NN's in-memory settings (startup defaults would wipe filters).
+- Plugin data shape `{ managed: string[], paused: boolean }`; `null`/`undefined` → `{ managed: [], paused: false }`; anything else malformed → refuse all writes.
+- All user-visible text comes from `src/notices.ts` (exact copy there, pinned by `test/notices.spec.ts`); no error message or NN entry text ever reaches a Notice. Errors go to `console.error("ct-search-sync:", err)`, skipped entries to `console.warn("ct-search-sync: skipped NN hidden folder entry", entry)` once per distinct entry per session.
+- Omnisearch setting label, verbatim: `Respect Obsidian's "Excluded Files"`.
 - Checks: `mise run test` while working, `mise run ci` (test + build) once at the end.
 
 ## Review Focus
 
-1. Overlapping polls: a 2 s tick firing while the previous `runSync` awaits `saveManaged` must not write twice or lose `managed` — `main.ts` guards with an in-flight flag (Task 4).
-2. User edits Excluded files by hand between ticks (adds or deletes an entry) — next sync keeps user entries and re-adds any managed regex the user deleted, without duplicates (Task 3 test `restores a managed filter the user deleted`).
-3. NN switches active vault profile — managed set is replaced wholesale, old profile's regexes removed (Task 3 test `replaces managed set when hidden folders change`).
-4. A user-written filter identical to a generated one — never recorded as managed, so *Remove synced filters* leaves it (Task 2 test `does not take ownership of user-written duplicates`).
-5. Folder names with regex metacharacters (`a.b`, `a+b`) or Vietnamese accents — escaped and matched case-insensitively (Task 1 fixture paths).
+1. Overlapping runs: a tick or *Sync now* while a run awaits `saveData` → `busy`, no second write (Task 4 `returns busy while a run is in flight`).
+2. User edits Excluded files between ticks (adds, deletes, duplicates a managed regex) → user entries kept, managed regex restored once, user duplicate survives *Remove* (Task 2 duplicate tests, Task 4 `restores a managed filter the user deleted`).
+3. Crash/failure between writing `app.json` and saving plugin data → next run with no new input converges, *Remove* still removes everything (Task 4 retry tests).
+4. *Remove synced filters* followed by ticks → nothing re-added until *Sync now* (Task 4 `remove pauses until resume`).
+5. Folder names with regex metacharacters, `*`, or accented uppercase (`TIẾNG VIỆT`) → escaped, case-insensitive (Task 1 fixtures).
 
 ---
 
-### Task 1: Scaffold + `toIgnoreRegex` checked against NN's matcher
+### Task 1: Scaffold, repo checks, `toIgnoreRegex`
 
 **Files:**
 - Create: `package.json`, `package-lock.json` (generated), `tsconfig.json`, `tsconfig.vitest.json`, `vite.config.ts`, `scripts/esbuild.config.mjs`, `mise.toml`, `.gitignore`, `.npmrc`, `manifest.json`, `versions.json`, `LICENSE`
-- Create: `src/lib/pattern.ts`
-- Create: `test/oracle.ts`, `test/pattern.spec.ts`
+- Create: `src/lib/pattern.ts`, `test/oracle.ts`, `test/pattern.spec.ts`, `test/repo.spec.ts`
 
 **Interfaces:**
 - Produces: `toIgnoreRegex(entry: string): string | null`, `escapeRegex(s: string): string` in `src/lib/pattern.ts`.
 
-- [ ] **Step 1: Scaffold.** Copy from `../obsidian-plugin-template` and adapt: `tsconfig.json`, `tsconfig.vitest.json`, `scripts/esbuild.config.mjs` (unchanged), `.gitignore`, `.npmrc`. `vite.config.ts`: same `test` block, no `resolve.alias`. `package.json` scripts: `build` = `tsc -noEmit -skipLibCheck && node scripts/esbuild.config.mjs production && mkdir -p dist && cp main.js manifest.json dist/`, `test` = `vitest run`, `dev` as source; devDependencies pinned per Global Constraints (no semantic-release). `manifest.json` per Global Constraints, description `Sync Notebook Navigator hidden folders to Obsidian Excluded files so Omnisearch hides them.`. `versions.json` = `{"0.1.0": "1.4.0"}`. `mise.toml`: `[tools] node = "22.22"`; tasks `install`, `test`, `build` copied from the source repo; `ci` = `depends = ["test", "build"]`; `deploy` copied from the source repo with `plugin=".obsidian/plugins/ct-search-sync"`, `cp dist/main.js dist/manifest.json "$dir/"` and the vault list containing only `$HOME/vaults/test-vault`. Run `npm install`, then `osv-scanner --lockfile package-lock.json`.
+- [ ] **Step 1: Scaffold.** Copy from `../obsidian-plugin-template` and adapt: `tsconfig.json`, `tsconfig.vitest.json`, `scripts/esbuild.config.mjs` (unchanged), `.gitignore`, `.npmrc`. `vite.config.ts`: same `test` block, no `resolve.alias`. `package.json`: `"name": "ct-search-sync"`, `"private": true`, scripts `build` = `tsc -noEmit -skipLibCheck && node scripts/esbuild.config.mjs production && mkdir -p dist && cp main.js manifest.json dist/`, `test` = `vitest run`, `dev` = `node scripts/esbuild.config.mjs`; devDependencies exactly the pins in Global Constraints. `manifest.json` per Global Constraints, description `Sync Notebook Navigator hidden folders to Obsidian Excluded files so Omnisearch hides them.`. `versions.json` = `{"0.1.0": "1.4.0"}`. `mise.toml`: `[tools] node = "22.22"`; tasks `install`, `test`, `build` as in the source repo; `ci` with `depends = ["test", "build"]`; `deploy` as in the source repo with `plugin=".obsidian/plugins/ct-search-sync"`, `cp dist/main.js dist/manifest.json "$dir/"`, vault list containing only `$HOME/vaults/test-vault`. Run `npm install`, then `osv-scanner --lockfile package-lock.json` (expected: no vulnerabilities).
 
-- [ ] **Step 2: Write the oracle** `test/oracle.ts` — a port of NN 3.5.3 (`qV`, `u$e`, `Bv`, `fk`, `Fd`) and Obsidian 1.15.1 `updateUserIgnoreFilters`:
+- [ ] **Step 2: Write `test/repo.spec.ts`:**
 
 ```ts
-const norm = (s: string): string => s.trim().normalize("NFC").toLowerCase();
+import { readFileSync, readdirSync, statSync } from "fs";
+import { join } from "path";
+
+const read = (p: string) => JSON.parse(readFileSync(join(__dirname, "..", p), "utf8"));
+
+function tsFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((n) => {
+    const p = join(dir, n);
+    return statSync(p).isDirectory() ? tsFiles(p) : p.endsWith(".ts") ? [p] : [];
+  });
+}
+
+test("manifest values", () => {
+  expect(read("manifest.json")).toMatchObject({
+    id: "ct-search-sync", name: "CT Search Sync", version: "0.1.0",
+    minAppVersion: "1.4.0", isDesktopOnly: false, author: "Cuong Tran",
+  });
+});
+
+test("devDependencies pinned exactly", () => {
+  expect(read("package.json").devDependencies).toEqual({
+    "@types/node": "24.10.4", "builtin-modules": "5.0.0", esbuild: "0.27.2",
+    obsidian: "1.11.0", tslib: "2.8.1", typescript: "5.9.3", vitest: "4.1.11",
+  });
+});
+
+test("only src/main.ts imports obsidian", () => {
+  const src = join(__dirname, "..", "src");
+  const offenders = tsFiles(src)
+    .filter((f) => !f.endsWith(join("src", "main.ts")))
+    .filter((f) => /from\s+["']obsidian["']/.test(readFileSync(f, "utf8")));
+  expect(offenders).toEqual([]);
+});
+```
+
+- [ ] **Step 3: Write the oracle** `test/oracle.ts` — port of NN 3.5.3 (`qV`, `u$e`, `Bv`, `fk`, `Fd`) and Obsidian 1.15.1 `updateUserIgnoreFilters`:
+
+```ts
+const fd = (s: string): string => s.normalize("NFC").toLowerCase();
+const norm = (s: string): string => fd(s.trim());
 
 function nameMatches(name: string, pattern: string): boolean {
   const n = norm(pattern);
@@ -101,13 +134,13 @@ function pathMatches(p: { segs: Seg[]; lit: number }, folder: string[]): boolean
 
 /** True if NN hides the folder `folderPath` ("" = vault root) given `entries`. */
 export function nnHidesFolder(folderPath: string, entries: string[]): boolean {
-  const segs = folderPath.split("/").filter(Boolean).map(norm);
-  const nameRules = entries.filter((e) => !e.trim().startsWith("/"));
+  const raw = folderPath.trim().split("/").filter(Boolean);
+  const lower = raw.map(fd);
+  const nameRules = entries.map((e) => e.trim()).filter((e) => !e.startsWith("/"));
   const pathRules = entries.map(parsePath).filter((p): p is NonNullable<typeof p> => p !== null);
-  for (let len = 1; len <= segs.length; len++) {
-    const chain = segs.slice(0, len);
-    if (nameRules.some((r) => nameMatches(chain[len - 1], r))) return true;
-    if (pathRules.some((p) => pathMatches(p, chain))) return true;
+  for (let len = 1; len <= raw.length; len++) {
+    if (nameRules.some((r) => nameMatches(raw[len - 1], r))) return true;
+    if (pathRules.some((p) => pathMatches(p, lower.slice(0, len)))) return true;
   }
   return false;
 }
@@ -123,7 +156,7 @@ export function obsidianIgnores(filter: string, path: string): boolean {
 }
 ```
 
-- [ ] **Step 3: Write the failing test** `test/pattern.spec.ts`:
+- [ ] **Step 4: Write the failing test** `test/pattern.spec.ts`:
 
 ```ts
 import { toIgnoreRegex } from "../src/lib/pattern";
@@ -134,14 +167,14 @@ const FILES = [
   "archived/d.md", "tmp/e.md", "tmpfiles/f.md", "x/tmpy/g.md", "proj-old/h.md",
   "a/b-old/i.md", "old/j.md", "Projects/2024/k.md", "Projects/2024x/l.md",
   "Projects/beta/m.md", "Projects/n.md", "projects/alpha/deep/o.md", "A/x/p.md",
-  "A/q.md", "B/A/r.md", "Tiếng Việt/s.md", "tiếng việt/sub/s2.md", "a.b/t.md",
-  "axb/t2.md", "a+b/u.md", "*/v.md",
+  "A/q.md", "B/A/r.md", "Tiếng Việt/s.md", "tiếng việt/sub/s2.md", "TIẾNG VIỆT/w.md",
+  "a.b/t.md", "axb/t2.md", "a+b/u.md", "*/v.md", "a*bc/w.md", "xa*b/w.md", "a/b/w.md",
 ];
 
 const ENTRIES = [
   "archive", "tmp*", "*-old", "/Projects/2024", "/Projects/b*", "/Projects/*",
   "/A/*/*", "/A/*", "/*", "Tiếng Việt", "a.b", "a+b", "/a.b", "*", "a*b",
-  "  archive  ", "", "/", "/x/*y", "/x/a*b*",
+  "a*b*", "*a*b", "a/b", "archive/", "  archive  ", "", "/", "/x/*y", "/x/a*b*",
 ];
 
 const dirname = (f: string) => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
@@ -164,6 +197,7 @@ describe("toIgnoreRegex shape", () => {
     ["archive", "/(^|\\/)archive\\//"],
     ["tmp*", "/(^|\\/)tmp[^/]*\\//"],
     ["*-old", "/(^|\\/)[^/]*-old\\//"],
+    ["a*b*", "/(^|\\/)a\\*b[^/]*\\//"],
     ["/Projects/2024", "/^Projects\\/2024\\//"],
     ["/Projects/b*", "/^Projects\\/b[^/]*\\//"],
     ["/Projects/*", "/^Projects\\/[^/]+\\//"],
@@ -173,22 +207,22 @@ describe("toIgnoreRegex shape", () => {
     expect(toIgnoreRegex(entry)).toBe(regex);
   });
 
-  test.each(["", "   ", "/", "/x/*y", "/x/a*b*"])("invalid %j → null", (entry) => {
+  test.each(["", "   ", "/", "/x/*y", "/x/a*b*", "a/b", "archive/"])("invalid %j → null", (entry) => {
     expect(toIgnoreRegex(entry)).toBeNull();
   });
 });
 ```
 
-- [ ] **Step 4: Run** `npx vitest run test/pattern.spec.ts` — Expected: FAIL, cannot resolve `../src/lib/pattern`.
+- [ ] **Step 5: Run** `npx vitest run test/pattern.spec.ts test/repo.spec.ts` — Expected: pattern FAIL (cannot resolve `../src/lib/pattern`); repo PASS except "only src/main.ts" which passes vacuously once `src/` exists.
 
-- [ ] **Step 5: Implement `toIgnoreRegex(entry: string): string | null` and `escapeRegex` in `src/lib/pattern.ts`.** Trim first; empty → null. Name rule (no leading `/`): exact → `(^|\/)` + esc + `\/`; `x*` (single trailing `*`, not leading) → `(^|\/)` + esc(x) + `[^/]*\/`; `*x` (leading, not trailing) → `(^|\/)[^/]*` + esc(x) + `\/`; anything else literal (escape the `*`). Path rule: segments via the same parse as the oracle's `parsePath` (literal / prefix / wildcard; else null); emit the first `m = min(n, max(lit + 1, lastNonWildcardIndex + 1))` segments joined by `\/` — literal → esc, prefix → esc(v) + `[^/]*`, wildcard → `[^/]+` — as `^` + joined + `\/`. Do not lowercase or NFC-normalize: Obsidian's `i` flag handles case (open NFC item in the spec stays for Task 5).
+- [ ] **Step 6: Implement `toIgnoreRegex` and `escapeRegex` in `src/lib/pattern.ts`.** Trim; empty → null. Name rule (no leading `/`): contains `/` → null; then exactly `qV`'s branch order — no `*` → `(^|\/)` + esc + `\/`; ends with `*` and not starts with `*` → `(^|\/)` + esc(entry minus last char) + `[^/]*\/`; starts with `*` and not ends with `*` → `(^|\/)[^/]*` + esc(entry minus first char) + `\/`; otherwise literal `(^|\/)` + esc + `\/`. Path rule: parse segments like the oracle's `parsePath` (without lowercasing; invalid → null); emit the first `m = min(n, max(lit + 1, lastNonWildcardIndex + 1))` segments — literal → esc, prefix → esc(v) + `[^/]*`, wildcard → `[^/]+` — joined by `\/`, as `^` + joined + `\/`. Never lowercase or normalize: Obsidian's `i` flag handles case.
 
-- [ ] **Step 6: Run** `npx vitest run test/pattern.spec.ts` — Expected: PASS, all cases.
+- [ ] **Step 7: Run** `npx vitest run` — Expected: PASS.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
-git add package.json package-lock.json tsconfig.json tsconfig.vitest.json vite.config.ts scripts mise.toml .gitignore .npmrc manifest.json versions.json LICENSE src/lib/pattern.ts test/oracle.ts test/pattern.spec.ts
+git add package.json package-lock.json tsconfig.json tsconfig.vitest.json vite.config.ts scripts mise.toml .gitignore .npmrc manifest.json versions.json LICENSE src/lib/pattern.ts test/oracle.ts test/pattern.spec.ts test/repo.spec.ts
 git commit -m "feat: convert NN hidden-folder entries to Excluded files regexes"
 ```
 
@@ -198,7 +232,7 @@ git commit -m "feat: convert NN hidden-folder entries to Excluded files regexes"
 - Create: `src/lib/merge.ts`, `test/merge.spec.ts`
 
 **Interfaces:**
-- Produces: `mergeFilters(current: readonly string[] | null | undefined, prevManaged: readonly string[], next: readonly string[]): { filters: string[]; managed: string[] }` in `src/lib/merge.ts`.
+- Produces: `mergeFilters(current: readonly string[], prevManaged: readonly string[], next: readonly string[]): { filters: string[]; managed: string[] }`.
 
 - [ ] **Step 1: Write the failing test** `test/merge.spec.ts`:
 
@@ -207,13 +241,8 @@ import { mergeFilters } from "../src/lib/merge";
 
 describe("mergeFilters", () => {
   test("keeps user filters in order, swaps managed set", () => {
-    const r = mergeFilters(["Templates/", "/^old\\//", "x.md"], ["/^old\\//"], ["/^new\\//"]);
-    expect(r).toEqual({ filters: ["Templates/", "x.md", "/^new\\//"], managed: ["/^new\\//"] });
-  });
-
-  test("treats missing current as empty", () => {
-    expect(mergeFilters(undefined, [], ["/^a\\//"])).toEqual({ filters: ["/^a\\//"], managed: ["/^a\\//"] });
-    expect(mergeFilters(null, [], [])).toEqual({ filters: [], managed: [] });
+    expect(mergeFilters(["Templates/", "/^old\\//", "x.md"], ["/^old\\//"], ["/^new\\//"]))
+      .toEqual({ filters: ["Templates/", "x.md", "/^new\\//"], managed: ["/^new\\//"] });
   });
 
   test("is idempotent", () => {
@@ -227,172 +256,355 @@ describe("mergeFilters", () => {
     expect(mergeFilters(r.filters, r.managed, [])).toEqual({ filters: ["/^a\\//"], managed: [] });
   });
 
-  test("dedupes next", () => {
-    expect(mergeFilters([], [], ["/^a\\//", "/^a\\//"])).toEqual({ filters: ["/^a\\//"], managed: ["/^a\\//"] });
+  test("a user copy added after the plugin wrote the same regex survives removal", () => {
+    expect(mergeFilters(["/^a\\//", "/^a\\//"], ["/^a\\//"], [])).toEqual({ filters: ["/^a\\//"], managed: [] });
+    expect(mergeFilters(["/^a\\//", "/^a\\//"], ["/^a\\//"], ["/^a\\//"])).toEqual({ filters: ["/^a\\//"], managed: [] });
+  });
+
+  test("keeps an entry the user added between runs", () => {
+    expect(mergeFilters(["/^a\\//", "mine/"], ["/^a\\//"], ["/^a\\//"]))
+      .toEqual({ filters: ["mine/", "/^a\\//"], managed: ["/^a\\//"] });
+  });
+
+  test("dedupes next and tolerates prevManaged entries missing from current", () => {
+    expect(mergeFilters([], ["/^gone\\//"], ["/^a\\//", "/^a\\//"])).toEqual({ filters: ["/^a\\//"], managed: ["/^a\\//"] });
   });
 });
 ```
 
 - [ ] **Step 2: Run** `npx vitest run test/merge.spec.ts` — Expected: FAIL, module not found.
-- [ ] **Step 3: Implement `mergeFilters`.** `user = current.filter(f => !prevManaged.includes(f))`; `managed = unique(next).filter(r => !user.includes(r))`; `filters = [...user, ...managed]`.
+- [ ] **Step 3: Implement.** Walk `current`, removing one occurrence per `prevManaged` entry (a multiset); the rest are `user`. `managed = unique(next).filter(r => !user.includes(r))`; `filters = [...user, ...managed]`.
 - [ ] **Step 4: Run** `npx vitest run test/merge.spec.ts` — Expected: PASS.
 - [ ] **Step 5: Commit** `git add src/lib/merge.ts test/merge.spec.ts && git commit -m "feat: merge synced filters with user Excluded files"`
 
-### Task 3: Source readers and `runSync`
+### Task 3: Parsers
 
 **Files:**
-- Create: `src/sources.ts`, `src/sync.ts`, `test/sources.spec.ts`, `test/sync.spec.ts`
+- Create: `src/sources.ts`, `test/sources.spec.ts`
 
 **Interfaces:**
-- Consumes: `toIgnoreRegex` (Task 1), `mergeFilters` (Task 2).
-- Produces:
-  - `readHiddenFolders(plugins: unknown): string[] | null` — `plugins` is `app.plugins.plugins`. Reads `plugins["notebook-navigator"].settings`; finds `vaultProfiles[]` entry whose `id === settings.vaultProfile`; returns its `hiddenFolders` if it is an array of strings; any missing piece → `null`.
-  - `readOmnisearchHideExcluded(plugins: unknown): boolean | null` — `plugins.omnisearch.settings.hideExcluded` if boolean, else `null`.
-  - `interface SyncDeps { readHidden(): string[] | null; getFilters(): string[] | null | undefined; setFilters(filters: string[]): void; loadManaged(): string[]; saveManaged(managed: string[]): Promise<void>; skipped(entry: string): void }`
-  - `type SyncResult = { kind: "no-source" } | { kind: "unchanged"; count: number } | { kind: "written"; count: number } | { kind: "error"; message: string }`
-  - `runSync(deps: SyncDeps): Promise<SyncResult>`; `removeSynced(deps: SyncDeps): Promise<number>` in `src/sync.ts`.
+- Produces in `src/sources.ts`:
+  - `type PluginData = { managed: string[]; paused: boolean }`
+  - `parseNnHiddenFolders(text: string | null): string[] | null` — JSON text of NN `data.json`; returns the `hiddenFolders` of the `vaultProfiles[]` entry whose `id === vaultProfile`; null text, bad JSON, or any missing/mistyped piece → `null`.
+  - `parseOmnisearchHideExcluded(plugins: unknown): boolean | null` — `plugins.omnisearch.settings.hideExcluded` if boolean.
+  - `parseFilters(value: unknown): string[] | "invalid"` — `undefined`/`null` → `[]`; array of strings → copy; else `"invalid"`.
+  - `parsePluginData(value: unknown): PluginData | "invalid"` — `undefined`/`null` → `{ managed: [], paused: false }`; object with `managed: string[]` and `paused: boolean` → it; else `"invalid"`.
 
-- [ ] **Step 1: Write the failing tests** `test/sources.spec.ts`:
+- [ ] **Step 1: Write the failing test** `test/sources.spec.ts`:
 
 ```ts
-import { readHiddenFolders, readOmnisearchHideExcluded } from "../src/sources";
+import { parseNnHiddenFolders, parseOmnisearchHideExcluded, parseFilters, parsePluginData } from "../src/sources";
 
-const nn = (settings: unknown) => ({ "notebook-navigator": { settings } });
+const nn = (o: unknown) => JSON.stringify(o);
 
-describe("readHiddenFolders", () => {
+describe("parseNnHiddenFolders", () => {
   test("returns active profile's hiddenFolders", () => {
-    const s = { vaultProfile: "work", vaultProfiles: [
-      { id: "default", hiddenFolders: ["a"] }, { id: "work", hiddenFolders: ["/b", "c*"] }] };
-    expect(readHiddenFolders(nn(s))).toEqual(["/b", "c*"]);
+    expect(parseNnHiddenFolders(nn({ vaultProfile: "work", vaultProfiles: [
+      { id: "default", hiddenFolders: ["a"] }, { id: "work", hiddenFolders: ["/b", "c*"] }] }))).toEqual(["/b", "c*"]);
+  });
+  test("real test-vault shape (empty list) → []", () => {
+    expect(parseNnHiddenFolders(nn({ vaultProfile: "default", vaultProfiles: [
+      { id: "default", name: "Default", hiddenFolders: [], hiddenTags: [], descendantExcludedFolders: [] }] }))).toEqual([]);
   });
   test.each([
-    ["no plugin", {}],
-    ["no settings", { "notebook-navigator": {} }],
+    ["missing file", null],
+    ["bad json", "{"],
     ["no profiles", nn({ vaultProfile: "default" })],
     ["active id missing", nn({ vaultProfile: "x", vaultProfiles: [{ id: "default", hiddenFolders: [] }] })],
     ["non-string entry", nn({ vaultProfile: "default", vaultProfiles: [{ id: "default", hiddenFolders: [1] }] })],
-  ])("%s → null", (_, plugins) => {
-    expect(readHiddenFolders(plugins)).toBeNull();
+    ["not an object", nn([1, 2])],
+  ])("%s → null", (_, text) => {
+    expect(parseNnHiddenFolders(text as string | null)).toBeNull();
   });
-  test("null plugins → null", () => expect(readHiddenFolders(undefined)).toBeNull());
 });
 
-describe("readOmnisearchHideExcluded", () => {
+describe("parseOmnisearchHideExcluded", () => {
   test("reads boolean", () => {
-    expect(readOmnisearchHideExcluded({ omnisearch: { settings: { hideExcluded: false } } })).toBe(false);
-    expect(readOmnisearchHideExcluded({ omnisearch: { settings: { hideExcluded: true } } })).toBe(true);
+    expect(parseOmnisearchHideExcluded({ omnisearch: { settings: { hideExcluded: false } } })).toBe(false);
+    expect(parseOmnisearchHideExcluded({ omnisearch: { settings: { hideExcluded: true } } })).toBe(true);
   });
-  test("absent → null", () => expect(readOmnisearchHideExcluded({})).toBeNull());
+  test("absent → null", () => {
+    expect(parseOmnisearchHideExcluded({})).toBeNull();
+    expect(parseOmnisearchHideExcluded(undefined)).toBeNull();
+  });
+});
+
+describe("parseFilters", () => {
+  test("missing key (real test-vault app.json) → []", () => expect(parseFilters(undefined)).toEqual([]));
+  test("array of strings", () => expect(parseFilters(["a/", "/b/"])).toEqual(["a/", "/b/"]));
+  test.each([["x"], [[1]], [{}]])("%j → invalid", (v) => expect(parseFilters(v)).toBe("invalid"));
+});
+
+describe("parsePluginData", () => {
+  test("first run", () => expect(parsePluginData(null)).toEqual({ managed: [], paused: false }));
+  test("valid", () => expect(parsePluginData({ managed: ["/^a\\//"], paused: true })).toEqual({ managed: ["/^a\\//"], paused: true }));
+  test.each([[{}], [{ managed: "x", paused: false }], [{ managed: [1], paused: false }], [{ managed: [] }], ["x"]])(
+    "%j → invalid", (v) => expect(parsePluginData(v)).toBe("invalid"));
 });
 ```
 
-`test/sync.spec.ts`:
+- [ ] **Step 2: Run** `npx vitest run test/sources.spec.ts` — Expected: FAIL, module not found.
+- [ ] **Step 3: Implement `src/sources.ts`** per Interfaces (`typeof`/`Array.isArray` guards; `JSON.parse` in try/catch).
+- [ ] **Step 4: Run** `npx vitest run test/sources.spec.ts` — Expected: PASS.
+- [ ] **Step 5: Commit** `git add src/sources.ts test/sources.spec.ts && git commit -m "feat: parse NN, Omnisearch and Excluded files settings"`
+
+### Task 4: Sync runner and notices
+
+**Files:**
+- Create: `src/sync.ts`, `src/notices.ts`, `test/sync.spec.ts`, `test/notices.spec.ts`
+
+**Interfaces:**
+- Consumes: `toIgnoreRegex` (Task 1), `mergeFilters` (Task 2), `parseFilters`, `parsePluginData`, `PluginData` (Task 3).
+- Produces in `src/sync.ts`:
+  - `interface SyncDeps { readHidden(): Promise<string[] | null>; getFilters(): unknown; setFilters(filters: string[]): void; loadData(): Promise<unknown>; saveData(data: PluginData): Promise<void>; warn(entry: string): void; logError(err: unknown): void }`
+  - `type SyncResult = { kind: "no-source" } | { kind: "unreadable"; what: "app-config" | "plugin-data" } | { kind: "paused" } | { kind: "busy" } | { kind: "unchanged"; count: number } | { kind: "written"; count: number } | { kind: "removed"; count: number } | { kind: "error" }`
+  - `createSyncRunner(deps: SyncDeps): { sync(): Promise<SyncResult>; remove(): Promise<SyncResult>; resume(): Promise<SyncResult> }`
+- Produces in `src/notices.ts`:
+  - `createNotifier(show: (msg: string) => void, configDir: string): { report(result: SyncResult, origin: "tick" | "command"): void; omnisearch(hideExcluded: boolean | null, count: number): void }`
+
+- [ ] **Step 1: Write the failing test** `test/sync.spec.ts`:
 
 ```ts
-import { runSync, removeSynced, type SyncDeps } from "../src/sync";
+import { createSyncRunner, type SyncDeps } from "../src/sync";
+import type { PluginData } from "../src/sources";
 
-function fake(hidden: string[] | null, filters: string[] | undefined, managed: string[] = []) {
-  const state = { hidden, filters, managed, writes: 0, skipped: [] as string[], failWrite: false };
-  const deps: SyncDeps = {
-    readHidden: () => state.hidden,
-    getFilters: () => state.filters,
-    setFilters: (f) => { if (state.failWrite) throw new Error("boom"); state.filters = f; state.writes++; },
-    loadManaged: () => state.managed,
-    saveManaged: async (m) => { state.managed = m; },
-    skipped: (e) => state.skipped.push(e),
+function fake(hidden: string[] | null, filters: unknown, data: unknown = null) {
+  const s = {
+    hidden, filters, data: data as unknown, writes: 0, warned: [] as string[], errors: 0,
+    failWrite: 0, failSaveAt: 0, saveCalls: 0, hangSave: false,
   };
-  return { state, deps };
+  const deps: SyncDeps = {
+    readHidden: async () => s.hidden,
+    getFilters: () => s.filters,
+    setFilters: (f) => { if (s.failWrite > 0) { s.failWrite--; throw new Error("CANARY-write"); } s.filters = f; s.writes++; },
+    loadData: async () => s.data,
+    saveData: (d: PluginData) => {
+      if (s.hangSave) return new Promise<void>(() => {});
+      s.saveCalls++;
+      if (s.saveCalls === s.failSaveAt) return Promise.reject(new Error("CANARY-save"));
+      s.data = structuredClone(d); return Promise.resolve();
+    },
+    warn: (e) => s.warned.push(e),
+    logError: () => { s.errors++; },
+  };
+  return { s, run: createSyncRunner(deps) };
 }
 
-describe("runSync", () => {
+const A = "/(^|\\/)archive\\//";
+const P = "/^Projects\\/2024\\//";
+const T = "/(^|\\/)tmp[^/]*\\//";
+
+describe("sync", () => {
   test("writes converted filters next to user filters", async () => {
-    const { state, deps } = fake(["archive", "/Projects/2024"], ["Templates/"]);
-    expect(await runSync(deps)).toEqual({ kind: "written", count: 2 });
-    expect(state.filters).toEqual(["Templates/", "/(^|\\/)archive\\//", "/^Projects\\/2024\\//"]);
-    expect(state.managed).toEqual(["/(^|\\/)archive\\//", "/^Projects\\/2024\\//"]);
+    const { s, run } = fake(["archive", "/Projects/2024"], ["Templates/"]);
+    expect(await run.sync()).toEqual({ kind: "written", count: 2 });
+    expect(s.filters).toEqual(["Templates/", A, P]);
+    expect(s.data).toEqual({ managed: [A, P], paused: false });
   });
 
   test("second run is unchanged and does not write", async () => {
-    const { state, deps } = fake(["archive"], []);
-    await runSync(deps);
-    expect(await runSync(deps)).toEqual({ kind: "unchanged", count: 1 });
-    expect(state.writes).toBe(1);
+    const { s, run } = fake(["archive"], undefined);
+    await run.sync();
+    expect(await run.sync()).toEqual({ kind: "unchanged", count: 1 });
+    expect(s.writes).toBe(1);
   });
 
   test("replaces managed set when hidden folders change", async () => {
-    const { state, deps } = fake(["archive"], ["u/"]);
-    await runSync(deps);
-    state.hidden = ["tmp*"];
-    await runSync(deps);
-    expect(state.filters).toEqual(["u/", "/(^|\\/)tmp[^/]*\\//"]);
+    const { s, run } = fake(["archive"], ["u/"]);
+    await run.sync();
+    s.hidden = ["tmp*"];
+    await run.sync();
+    expect(s.filters).toEqual(["u/", T]);
   });
 
   test("restores a managed filter the user deleted", async () => {
-    const { state, deps } = fake(["archive"], []);
-    await runSync(deps);
-    state.filters = ["mine/"];
-    expect(await runSync(deps)).toEqual({ kind: "written", count: 1 });
-    expect(state.filters).toEqual(["mine/", "/(^|\\/)archive\\//"]);
+    const { s, run } = fake(["archive"], []);
+    await run.sync();
+    s.filters = ["mine/"];
+    expect(await run.sync()).toEqual({ kind: "written", count: 1 });
+    expect(s.filters).toEqual(["mine/", A]);
   });
 
-  test("reports skipped entries and still syncs the rest", async () => {
-    const { state, deps } = fake(["/x/*y", "archive"], []);
-    expect(await runSync(deps)).toEqual({ kind: "written", count: 1 });
-    expect(state.skipped).toEqual(["/x/*y"]);
+  test("warns once per invalid entry and syncs the rest", async () => {
+    const { s, run } = fake(["/x/*y", "archive"], []);
+    expect(await run.sync()).toEqual({ kind: "written", count: 1 });
+    await run.sync();
+    expect(s.warned).toEqual(["/x/*y"]);
   });
 
   test("no source → no write", async () => {
-    const { state, deps } = fake(null, ["u/"]);
-    expect(await runSync(deps)).toEqual({ kind: "no-source" });
-    expect(state.writes).toBe(0);
+    const { s, run } = fake(null, ["u/"]);
+    expect(await run.sync()).toEqual({ kind: "no-source" });
+    expect(s.writes).toBe(0);
   });
 
-  test("write error keeps managed unchanged", async () => {
-    const { state, deps } = fake(["archive"], []);
-    state.failWrite = true;
-    expect(await runSync(deps)).toEqual({ kind: "error", message: "boom" });
-    expect(state.managed).toEqual([]);
+  test.each([["x"], [[1]]])("unreadable userIgnoreFilters %j → refuse", async (bad) => {
+    const { s, run } = fake(["archive"], bad);
+    expect(await run.sync()).toEqual({ kind: "unreadable", what: "app-config" });
+    expect(s.filters).toEqual(bad);
+  });
+
+  test("malformed plugin data → refuse", async () => {
+    const { s, run } = fake(["archive"], [], { managed: "oops" });
+    expect(await run.sync()).toEqual({ kind: "unreadable", what: "plugin-data" });
+    expect(s.writes).toBe(0);
+  });
+
+  test("returns busy while a run is in flight", async () => {
+    const { s, run } = fake(["archive"], []);
+    s.hangSave = true;
+    void run.sync();
+    await Promise.resolve();
+    expect(await run.sync()).toEqual({ kind: "busy" });
+    expect(await run.remove()).toEqual({ kind: "busy" });
+    expect(s.writes).toBe(0);
+  });
+
+  test("write failure: pending state saved, next run converges", async () => {
+    const { s, run } = fake(["archive"], []);
+    s.failWrite = 1;
+    expect(await run.sync()).toEqual({ kind: "error" });
+    expect(s.data).toEqual({ managed: [A], paused: false });
+    expect(await run.sync()).toEqual({ kind: "written", count: 1 });
+    expect(s.filters).toEqual([A]);
+    expect(s.data).toEqual({ managed: [A], paused: false });
+  });
+
+  test("final save failure (or crash after app.json write): next run converges, remove still works", async () => {
+    const { s, run } = fake(["tmp*"], [A], { managed: [A], paused: false });
+    s.failSaveAt = 2; // pending-union save succeeds, final save rejects
+    expect(await run.sync()).toEqual({ kind: "error" });
+    expect(s.filters).toEqual([T]);
+    expect(s.data).toEqual({ managed: [A, T], paused: false });
+    expect(await run.sync()).toEqual({ kind: "written", count: 1 });
+    expect(s.data).toEqual({ managed: [T], paused: false });
+    expect(await run.remove()).toEqual({ kind: "removed", count: 1 });
+    expect(s.filters).toEqual([]);
+  });
+
+  test("errors are logged, never returned as text", async () => {
+    const { s, run } = fake(["archive"], []);
+    s.failWrite = 1;
+    const r = await run.sync();
+    expect(JSON.stringify(r)).not.toContain("CANARY");
+    expect(s.errors).toBe(1);
   });
 });
 
-describe("removeSynced", () => {
-  test("removes only managed filters", async () => {
-    const { state, deps } = fake(["archive"], ["u/"]);
-    await runSync(deps);
-    expect(await removeSynced(deps)).toBe(1);
-    expect(state.filters).toEqual(["u/"]);
-    expect(state.managed).toEqual([]);
+describe("remove / resume", () => {
+  test("remove pauses until resume", async () => {
+    const { s, run } = fake(["archive"], ["u/"]);
+    await run.sync();
+    expect(await run.remove()).toEqual({ kind: "removed", count: 1 });
+    expect(s.filters).toEqual(["u/"]);
+    expect(s.data).toEqual({ managed: [], paused: true });
+    expect(await run.sync()).toEqual({ kind: "paused" });
+    expect(s.filters).toEqual(["u/"]);
+    expect(await run.resume()).toEqual({ kind: "written", count: 1 });
+    expect(s.filters).toEqual(["u/", A]);
+    expect(s.data).toEqual({ managed: [A], paused: false });
+  });
+
+  test("paused state survives a restart", async () => {
+    const { run } = fake(["archive"], [], { managed: [], paused: true });
+    expect(await run.sync()).toEqual({ kind: "paused" });
   });
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/sources.spec.ts test/sync.spec.ts` — Expected: FAIL, modules not found.
-- [ ] **Step 3: Implement `src/sources.ts`** per Interfaces (plain property access with `typeof` guards, no `obsidian` import).
-- [ ] **Step 4: Implement `src/sync.ts`.** `runSync`: hidden null → `no-source`; map entries through `toIgnoreRegex`, call `deps.skipped(entry)` for each null; `mergeFilters(getFilters(), loadManaged(), regexes)`; if `filters` equals current (treat missing as `[]`) and `managed` equals stored, element-wise → `unchanged` with `count = managed.length`; else `setFilters` then `saveManaged`, return `written`; a thrown error → `error` with `err.message` and no `saveManaged`. `removeSynced`: `mergeFilters(current, managed, [])`, write, save `[]`, return the number of managed filters removed.
-- [ ] **Step 5: Run** `npx vitest run` — Expected: PASS (all specs).
-- [ ] **Step 6: Commit** `git add src/sources.ts src/sync.ts test/sources.spec.ts test/sync.spec.ts && git commit -m "feat: read NN hidden folders and sync them to Excluded files"`
+`test/notices.spec.ts`:
 
-### Task 4: Plugin shell
+```ts
+import { createNotifier } from "../src/notices";
+
+function make() {
+  const shown: string[] = [];
+  return { shown, n: createNotifier((m) => shown.push(m), ".obsidian") };
+}
+
+test("exact copy", () => {
+  const { shown, n } = make();
+  n.report({ kind: "no-source" }, "command");
+  n.report({ kind: "unreadable", what: "app-config" }, "command");
+  n.report({ kind: "unreadable", what: "plugin-data" }, "command");
+  n.report({ kind: "error" }, "command");
+  n.report({ kind: "written", count: 2 }, "command");
+  n.report({ kind: "unchanged", count: 1 }, "command");
+  n.report({ kind: "removed", count: 3 }, "command");
+  n.report({ kind: "paused" }, "command");
+  n.report({ kind: "busy" }, "command");
+  expect(shown).toEqual([
+    "CT Search Sync: Notebook Navigator settings not found — nothing synced.",
+    "CT Search Sync: .obsidian/app.json has an unexpected userIgnoreFilters value — nothing changed.",
+    "CT Search Sync: .obsidian/plugins/ct-search-sync/data.json is malformed — nothing changed.",
+    "CT Search Sync: could not update Excluded files — see the developer console.",
+    "CT Search Sync: 2 folder filter(s) synced.",
+    "CT Search Sync: 1 folder filter(s) synced.",
+    "CT Search Sync: removed 3 synced filter(s). Run \"Sync now\" to resume.",
+    "CT Search Sync: paused — run \"Sync now\" to resume.",
+    "CT Search Sync: a sync is already running.",
+  ]);
+});
+
+test("tick: problems shown once per session, successes silent", () => {
+  const { shown, n } = make();
+  n.report({ kind: "no-source" }, "tick");
+  n.report({ kind: "no-source" }, "tick");
+  n.report({ kind: "error" }, "tick");
+  n.report({ kind: "error" }, "tick");
+  n.report({ kind: "written", count: 1 }, "tick");
+  n.report({ kind: "unchanged", count: 1 }, "tick");
+  n.report({ kind: "paused" }, "tick");
+  n.report({ kind: "busy" }, "tick");
+  expect(shown).toEqual([
+    "CT Search Sync: Notebook Navigator settings not found — nothing synced.",
+    "CT Search Sync: could not update Excluded files — see the developer console.",
+  ]);
+});
+
+test("omnisearch reminder once, only when off and filters exist", () => {
+  const { shown, n } = make();
+  n.omnisearch(true, 2);
+  n.omnisearch(null, 2);
+  n.omnisearch(false, 0);
+  n.omnisearch(false, 2);
+  n.omnisearch(false, 2);
+  expect(shown).toEqual([
+    "CT Search Sync: turn on the Omnisearch setting Respect Obsidian's \"Excluded Files\" to hide synced folders.",
+  ]);
+});
+```
+
+- [ ] **Step 2: Run** `npx vitest run test/sync.spec.ts test/notices.spec.ts` — Expected: FAIL, modules not found.
+
+- [ ] **Step 3: Implement `createSyncRunner` in `src/sync.ts`.** One `inFlight` flag shared by `sync`/`remove`/`resume` (set before the first `await`, cleared in `finally`; a call while set → `busy`). Plugin data loaded once via `parsePluginData(await loadData())` and cached; `"invalid"` → `unreadable plugin-data` (not cached, re-checked next call). `sync` order: paused → `paused`; `readHidden()` null → `no-source`; `parseFilters(getFilters())` invalid → `unreadable app-config`; convert with `toIgnoreRegex`, calling `warn` once per distinct invalid entry (Set in the runner); `mergeFilters(current, data.managed, regexes)`; unchanged when `filters` equals `current` and `managed` equals `data.managed` element-wise → `unchanged`. Otherwise: `pending = union(data.managed, managed)`; if it differs from `data.managed`, `saveData({ managed: pending, paused: false })` and cache it; `setFilters(filters)`; `saveData({ managed, paused: false })`; return `written`. Any thrown/rejected step → `logError(err)`, return `{ kind: "error" }` (cache keeps the last successfully saved data). `remove`: same data/filter checks; `mergeFilters(current, data.managed, [])`; `setFilters`; `saveData({ managed: [], paused: true })`; return `removed` with the number of managed entries that were present in `current`. `resume`: `saveData({ ...data, paused: false })`, then the `sync` body (still under the same flag).
+
+- [ ] **Step 4: Implement `createNotifier` in `src/notices.ts`** with the exact strings from `test/notices.spec.ts` (`configDir` interpolated in the two `unreadable` messages). `tick` origin: show only `no-source`, `unreadable`, `error`, each kind at most once per notifier; `command` origin: always show. `omnisearch(hideExcluded, count)`: show once when `hideExcluded === false && count > 0`.
+
+- [ ] **Step 5: Run** `npx vitest run` — Expected: PASS (all specs).
+- [ ] **Step 6: Commit** `git add src/sync.ts src/notices.ts test/sync.spec.ts test/notices.spec.ts && git commit -m "feat: sync runner with pending state, pause and notices"`
+
+### Task 5: Plugin shell
 
 **Files:**
 - Create: `src/main.ts`
 
 **Interfaces:**
-- Consumes: `readHiddenFolders`, `readOmnisearchHideExcluded`, `runSync`, `removeSynced`, `SyncDeps`.
+- Consumes: `createSyncRunner`, `SyncDeps` (Task 4), `createNotifier` (Task 4), `parseNnHiddenFolders`, `parseOmnisearchHideExcluded` (Task 3).
 
-- [ ] **Step 1: Implement `export default class SearchSyncPlugin extends Plugin`.** Fields: `managed: string[]`, `inFlight = false`, `warnedNoSource = false`, `warnedOmnisearch = false`, `skippedSeen = new Set<string>()`. `onload`: `loadData()` → `managed` (shape per Global Constraints); `this.app.workspace.onLayoutReady(() => void this.tick())` (other plugins' settings are loaded by then); `this.registerInterval(window.setInterval(() => void this.tick(), 2000))`; commands `sync-now` ("Sync now": runs sync, shows the Sync-now Notice with `count`) and `remove-synced-filters` ("Remove synced filters": shows the Remove Notice). `tick()`: return if `inFlight`; set it, `try { runSync(deps) } finally { inFlight = false }`; on `no-source` show that Notice once per session; on `error` show the write-error Notice; after a `written`/`unchanged` result with `count > 0`, if `readOmnisearchHideExcluded(...) === false` show the Omnisearch Notice once per session. `deps` built from `(this.app as any).plugins.plugins`, `(this.app.vault as any).getConfig/setConfig`, `saveData({ managed })`, and `skipped` = warn-once per Global Constraints. Exact Notice copy from Global Constraints.
-- [ ] **Step 2: Build** `mise run ci` — Expected: tests PASS, `dist/main.js` and `dist/manifest.json` exist, `tsc` reports no errors.
-- [ ] **Step 3: Commit** `git add src/main.ts && git commit -m "feat: plugin shell with 2 s sync and commands"`
+- [ ] **Step 1: Implement `export default class SearchSyncPlugin extends Plugin`.** `onload`: build the notifier (`new Notice(msg)`, `this.app.vault.configDir`) and the runner. `readHidden`: `const p = \`${configDir}/plugins/notebook-navigator/data.json\``; `adapter.stat(p)` — missing → `null`; if `mtime` equals the cached one return the cached list, else `adapter.read(p)` → `parseNnHiddenFolders` and cache (list and mtime). `getFilters`/`setFilters`: `(this.app.vault as any).getConfig("userIgnoreFilters")` / `setConfig("userIgnoreFilters", f)`. `loadData`/`saveData`: plugin's own. `warn`/`logError`: per Global Constraints. `this.app.workspace.onLayoutReady(...)`: run one tick, then `this.registerInterval(window.setInterval(() => void this.tick(), 2000))` inside the same callback. `tick()`: `r = await runner.sync()`; `notifier.report(r, "tick")`; for `written`/`unchanged`, `notifier.omnisearch(parseOmnisearchHideExcluded((this.app as any).plugins?.plugins), r.count)`. Commands: `sync-now` "Sync now" → `runner.resume()` then `report(r, "command")` and the Omnisearch check; `remove-synced-filters` "Remove synced filters" → `runner.remove()` then `report(r, "command")`.
+- [ ] **Step 2: Build** `mise run ci` — Expected: all tests PASS, `tsc` no errors, `dist/main.js` and `dist/manifest.json` exist.
+- [ ] **Step 3: Commit** `git add src/main.ts && git commit -m "feat: plugin shell with mtime-gated 2 s sync and commands"`
 
-### Task 5: Real run in test-vault + README
+### Task 6: Real run in test-vault + README
 
 **Files:**
 - Create: `README.md`
 - Modify: spec `Open items` section with what was observed
 
 - [ ] **Step 1: Deploy** `mise run deploy` — Expected: `deployed -> ~/vaults/test-vault/.obsidian/plugins/ct-search-sync`.
-- [ ] **Step 2: Ask the user (one AskUserQuestion)** to: reload Obsidian on test-vault, enable *CT Search Sync*, turn on Omnisearch "Respect Obsidian's Excluded files", and in NN hide one folder whose notes Omnisearch currently finds, plus one folder with a Vietnamese accented name (create one if none exists). Ask for the two folder names.
-- [ ] **Step 3: Verify the write** (read-only): `jq '.userIgnoreFilters' ~/vaults/test-vault/.obsidian/app.json` and `jq '.managed' ~/vaults/test-vault/.obsidian/plugins/ct-search-sync/data.json` — Expected: one regex per hidden folder in both, user entries (if any) untouched.
-- [ ] **Step 4: Ask the user** to search Omnisearch for a term inside each hidden folder without reindexing, then unhide one in NN and search again. Expected: absent while hidden, present after unhide. Record the result, including whether the accented folder (NFC item) was hidden; if it was not, stop and report (spec change needed), do not patch.
-- [ ] **Step 5: Write `README.md`:** purpose, requirement (Omnisearch setting), what is synced (active profile `hiddenFolders` only), side effect on core Search/Graph/Quick Switcher, the two commands, that disabling leaves filters in place until *Remove synced filters*.
+- [ ] **Step 2: Ask the user (one AskUserQuestion)** to: reload Obsidian on test-vault, enable *CT Search Sync*, turn on Omnisearch `Respect Obsidian's "Excluded Files"`, then in NN hide one folder whose notes Omnisearch currently finds plus one folder with a Vietnamese accented name (created by the user if none exists). The agent does not list or open notes or folders itself.
+- [ ] **Step 3: Verify the write (read-only, config only):** `jq '.vaultProfiles[] | {id, hiddenFolders}' ~/vaults/test-vault/.obsidian/plugins/notebook-navigator/data.json`, `jq '.userIgnoreFilters' ~/vaults/test-vault/.obsidian/app.json`, `jq . ~/vaults/test-vault/.obsidian/plugins/ct-search-sync/data.json` — Expected: one regex per hidden entry in `userIgnoreFilters` and `managed`, `paused: false`, other entries untouched.
+- [ ] **Step 4: Ask the user** to search Omnisearch for a term inside each hidden folder without reindexing, then unhide one in NN and search again, then restart Obsidian and confirm the filters are still present (startup must not wipe them: re-run the Step 3 `jq` on `app.json`). Expected: absent while hidden, present after unhide, filters intact after restart. If the accented folder stays visible (NFC open item) or any step fails, stop and report; do not patch.
+- [ ] **Step 5: Write `README.md`:** purpose; requirement (Omnisearch `Respect Obsidian's "Excluded Files"`); what is synced (active profile `hiddenFolders`, read from NN's saved settings); side effect on core Search/Graph/Quick Switcher; the two commands and pause behaviour; disabling leaves filters until *Remove synced filters*.
 - [ ] **Step 6: Commit** `git add README.md docs/superpowers/specs && git commit -m "docs: README and real-run results"`
