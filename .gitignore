@@ -1,0 +1,21 @@
+# IDE
+.vscode
+.idea
+
+# npm
+node_modules
+
+# Build output
+dist/
+main.js
+*.map
+
+# Obsidian
+data.json
+
+# OS
+.DS_Store
+
+# AI
+.claude/
+AGENTS.md
