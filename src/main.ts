@@ -1,7 +1,8 @@
 import { Notice, Plugin } from "obsidian";
 import { createSyncRunner, type SyncResult } from "./sync";
 import { createNotifier } from "./notices";
-import { parseNnHiddenFolders, parseOmnisearchHideExcluded } from "./sources";
+import { createNnReader } from "./nn-reader";
+import { parseOmnisearchHideExcluded } from "./sources";
 
 const TICK_MS = 2000;
 
@@ -10,24 +11,10 @@ export default class SearchSyncPlugin extends Plugin {
     const { vault } = this.app;
     const configDir = vault.configDir;
     const nnPath = `${configDir}/plugins/notebook-navigator/data.json`;
-    let cachedMtime: number | null = null;
-    let cachedList: string[] | null = null;
 
     const notifier = createNotifier((msg) => new Notice(msg), configDir);
     const runner = createSyncRunner({
-      readHidden: async () => {
-        const stat = await vault.adapter.stat(nnPath);
-        if (!stat) {
-          cachedMtime = null;
-          cachedList = null;
-          return null;
-        }
-        if (cachedMtime === stat.mtime) return cachedList;
-        const list = parseNnHiddenFolders(await vault.adapter.read(nnPath));
-        cachedMtime = stat.mtime;
-        cachedList = list;
-        return list;
-      },
+      readHidden: createNnReader(vault.adapter, nnPath),
       // Internal Obsidian API: no typings.
       getFilters: () => (vault as any).getConfig("userIgnoreFilters"),
       setFilters: (filters) => (vault as any).setConfig("userIgnoreFilters", filters),
