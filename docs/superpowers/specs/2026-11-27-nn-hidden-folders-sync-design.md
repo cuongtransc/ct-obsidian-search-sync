@@ -45,7 +45,16 @@ Read from installed bundles in `~/vaults/test-vault/.obsidian/plugins/`.
     either L ≥ n, or L < n with all remaining pattern segments wildcard and
     L > literalPrefixLength.
   - A folder is hidden if it or any ancestor matches.
-  - Comparison is case-sensitive (Unicode-normalized only).
+  - Comparison is case-insensitive: entries and names pass through
+    `Fd` = `normalize("NFC").toLowerCase()`.
+  - A path segment with more than one `*`, or a `*` anywhere but the end
+    (e.g. `*x`), makes the whole path entry invalid (`u$e` returns null): NN
+    ignores it.
+- **Obsidian 1.15.1** (`obsidian-1.15.1.asar`, `updateUserIgnoreFilters`):
+  each entry is trimmed; `/body/` (length > 2) becomes `new RegExp(body, "i")`,
+  anything else `new RegExp("^" + escape(entry), "i")`. `onConfigChanged`
+  re-reads `userIgnoreFilters` on every `setConfig`, so no restart is needed.
+  The `i` flag matches NN's case-insensitivity.
 
 ## Architecture
 
@@ -118,9 +127,10 @@ not recorded in `managed`, so the plugin never removes it.
   Omnisearch results without reindex, and Settings → Files & links → Excluded
   files lists the regex; unhide → results return.
 
-## Open items (verified during implementation, before merge)
+## Open items (verified in the real run, before merge)
 
 - Runtime NN instance exposes settings as `.settings` with the same keys as
   `data.json` (not yet observed in a running app).
-- `isUserIgnored` reflects `setConfig` immediately without restart.
-- Obsidian tests `/…/` entries as regex against the vault-relative path.
+- NFC: NN normalizes to NFC, the regex does not; a folder name stored in NFD
+  (possible for Vietnamese names created on macOS) could mismatch. The real run
+  includes one folder with a Vietnamese accented name.
