@@ -6,6 +6,7 @@ function fake(hidden: string[] | null, filters: unknown, data: unknown = null) {
     hidden, filters, data: data as unknown, writes: 0, warned: [] as string[], errors: 0,
     failWrite: 0, failSaveAt: 0, saveCalls: 0, hangSave: false,
     flushes: 0, failFlush: 0, log: [] as string[],
+    released: [] as string[][],
   };
   const deps: SyncDeps = {
     readHidden: async () => s.hidden,
@@ -22,6 +23,7 @@ function fake(hidden: string[] | null, filters: unknown, data: unknown = null) {
       if (s.failFlush > 0) { s.failFlush--; return Promise.reject(new Error("CANARY-flush")); }
       s.flushes++; s.log.push("flush"); return Promise.resolve();
     },
+    onReleased: (r) => s.released.push(r),
     warn: (e) => s.warned.push(e),
     logError: () => { s.errors++; },
   };
@@ -196,5 +198,42 @@ describe("remove / resume", () => {
   test("paused state survives a restart", async () => {
     const { run } = fake(["archive"], [], { managed: [], paused: true });
     expect(await run.sync()).toEqual({ kind: "paused" });
+  });
+});
+
+describe("onReleased", () => {
+  test("reports regexes dropped from a shrunk set, once, after saving", async () => {
+    const { s, run } = fake(["archive", "tmp*"], []);
+    await run.sync();
+    expect(s.released).toEqual([]);
+    s.hidden = ["tmp*"];
+    await run.sync();
+    expect(s.released).toEqual([[A]]);
+    await run.sync();
+    expect(s.released).toEqual([[A]]);
+  });
+
+  test("remove releases every managed regex", async () => {
+    const { s, run } = fake(["archive"], ["u/"]);
+    await run.sync();
+    await run.remove();
+    expect(s.released).toEqual([[A]]);
+  });
+
+  test("not called when the final save fails; the converging run reports it", async () => {
+    const { s, run } = fake(["tmp*"], [A], { managed: [A], paused: false });
+    s.failSaveAt = 2;
+    expect(await run.sync()).toEqual({ kind: "error" });
+    expect(s.released).toEqual([]);
+    await run.sync();
+    expect(s.released).toEqual([[A]]);
+  });
+
+  test("a user-owned regex is never released", async () => {
+    const { s, run } = fake(["archive"], [A]);
+    await run.sync();
+    s.hidden = [];
+    await run.sync();
+    expect(s.released).toEqual([]);
   });
 });

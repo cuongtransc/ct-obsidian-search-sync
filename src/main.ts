@@ -3,6 +3,7 @@ import { createSyncRunner, type SyncResult } from "./sync";
 import { createNotifier } from "./notices";
 import { createNnReader } from "./nn-reader";
 import { parseOmnisearchHideExcluded } from "./sources";
+import { filesToReindex } from "./reindex";
 
 const TICK_MS = 2000;
 
@@ -14,6 +15,33 @@ export default class SearchSyncPlugin extends Plugin {
     const configDir = vault.configDir;
     const nnPath = `${configDir}/plugins/notebook-navigator/data.json`;
 
+    let warnedNoApi = false;
+    const reindex = async (regexes: string[]) => {
+      try {
+        const idx = (this.app as any).plugins?.plugins?.omnisearch?.notesIndexer;
+        if (typeof idx?.flagNoteForReindex !== "function" || typeof idx?.refreshIndex !== "function") {
+          if (!warnedNoApi) {
+            warnedNoApi = true;
+            console.warn("ct-search-sync: Omnisearch reindex API not found; restart Obsidian to re-index unhidden folders");
+          }
+          return;
+        }
+        const files = vault.getFiles();
+        const wanted = new Set(
+          filesToReindex(files.map((f) => f.path), regexes, (p) => (this.app.metadataCache as any).isUserIgnored?.(p) ?? false),
+        );
+        let flagged = 0;
+        for (const f of files) {
+          if (!wanted.has(f.path)) continue;
+          idx.flagNoteForReindex(f);
+          flagged++;
+        }
+        if (flagged > 0) await idx.refreshIndex();
+      } catch (err) {
+        console.error("ct-search-sync:", err);
+      }
+    };
+
     const notifier = createNotifier((msg) => new Notice(msg), configDir);
     const runner = createSyncRunner({
       readHidden: createNnReader(vault.adapter, nnPath),
@@ -24,6 +52,7 @@ export default class SearchSyncPlugin extends Plugin {
       flushFilters: () => (vault as any).saveConfig(),
       loadData: () => this.loadData(),
       saveData: (data) => this.saveData(data),
+      onReleased: (regexes) => void reindex(regexes),
       warn: (entry) => console.warn("ct-search-sync: skipped NN hidden folder entry", entry),
       logError: (err) => console.error("ct-search-sync:", err),
     });

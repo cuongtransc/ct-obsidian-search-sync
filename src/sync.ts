@@ -10,6 +10,8 @@ export interface SyncDeps {
   flushFilters(): Promise<void>;
   loadData(): Promise<unknown>;
   saveData(data: PluginData): Promise<void>;
+  /** Regexes this plugin stopped ignoring; called once, only after the final save. */
+  onReleased(regexes: string[]): void;
   warn(entry: string): void;
   logError(err: unknown): void;
 }
@@ -73,6 +75,8 @@ export function createSyncRunner(deps: SyncDeps) {
     deps.setFilters(filters);
     await deps.flushFilters();
     await save({ managed, paused: false });
+    const released = data.managed.filter((r) => !managed.includes(r) && !filters.includes(r));
+    if (released.length > 0) deps.onReleased(released);
     return { kind: "written", count: managed.length };
   }
 
@@ -104,6 +108,8 @@ export function createSyncRunner(deps: SyncDeps) {
         deps.setFilters(filters);
         await deps.flushFilters();
         await save({ managed: [], paused: true });
+        const released = data.managed.filter((r) => !filters.includes(r));
+        if (released.length > 0) deps.onReleased(released);
         return { kind: "removed", count };
       }),
     resume: () =>
