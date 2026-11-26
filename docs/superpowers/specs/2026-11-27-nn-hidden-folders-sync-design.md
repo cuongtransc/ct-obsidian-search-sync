@@ -1,6 +1,6 @@
 # Sync Notebook Navigator hidden folders to Obsidian Excluded files
 
-Date: 2026-11-27 · Status: draft, awaiting review
+Date: 2026-11-27 · Status: implemented, real run passed
 
 ## Goal
 
@@ -187,8 +187,14 @@ Notice. File paths are processed in memory and never logged.
   Vietnamese accented name), checks Omnisearch results and reports; the agent
   reads only `.obsidian/app.json` and this plugin's `data.json`.
 
-## Open items (verified in the real run, before merge)
+## Real-run results (2026-11-27)
 
-- NN writes `data.json` promptly after hiding a folder (sync latency).
-- NFC: NN normalizes to NFC, the regex does not; a folder name stored in NFD
-  could mismatch. Checked with the accented folder.
+Vault test-vault; Obsidian 1.15.1, Notebook Navigator 3.5.3, Omnisearch 1.32.0.
+
+- Hiding `/02-Dev` in NN wrote `userIgnoreFilters` `["/^02-Dev\\//"]`; plugin data `{managed: [same], paused: false}`.
+- Without the unhide reindex, unhide after a restart left notes unsearchable (Omnisearch drops ignored files at startup and ignores Excluded-files changes). This led to the "Unhide reindex" section.
+- With the reindex (build 7a837ac): a folder and one with a Vietnamese accented name both vanished from Omnisearch; after Cmd+Q and reopen, unhiding `02-Dev` restored its notes within about 5 s, no restart.
+- NFC: no mismatch for a folder created in Obsidian on macOS (one accented folder checked).
+- Sync latency: within one 2 s tick in practice; not measured precisely.
+- Not observed: whether the Omnisearch reminder notice appeared (the user had already turned the setting on).
+- Final config clean (all lists empty).
