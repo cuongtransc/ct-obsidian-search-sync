@@ -10,8 +10,9 @@
 #   BRANCH          default: main and the current branch
 #
 # The history check fails on:
-#   - a commit author email other than `git config user.email`, or a committer
-#     email other than that or GitHub's own (merges made on github.com)
+#   - a commit author email other than `git config user.email` or Dependabot's,
+#     or a committer email other than `git config user.email` or GitHub's own
+#     (merges and Dependabot commits made on github.com)
 #   - a home-directory path (/Users/<name>, /home/<name>) in a diff or message
 #   - a match of any regex in <git-dir>/publish-deny (one per line, local only,
 #     for names that must not appear: private vaults, hosts, old emails)
@@ -26,7 +27,7 @@ while [ $# -gt 0 ]; do
     -n|--dry-run) dry=1 ;;
     -f|--force) force=1 ;;
     -r|--remote) shift; remotes+=("${1:?--remote needs a name}") ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "publish: unknown option $1" >&2; exit 2 ;;
     *) branches+=("$1") ;;
   esac
@@ -50,8 +51,9 @@ done
 # --- history check ---------------------------------------------------------
 fail=0
 email="$(git config user.email)"
+dependabot='49699333+dependabot[bot]@users.noreply.github.com'
 bad_ids="$({
-  git log --format='%ae' "${branches[@]}"
+  git log --format='%ae' "${branches[@]}" | grep -vxF "$dependabot" || true
   git log --format='%ce' "${branches[@]}" | grep -vxF 'noreply@github.com' || true
 } | sort -u | grep -vxF "$email" || true)"
 if [ -n "$bad_ids" ]; then
