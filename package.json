@@ -15,7 +15,7 @@
 		"moment": "2.31.0"
 	},
 	"devDependencies": {
-		"@types/node": "24.10.4",
+		"@types/node": "26.6.12",
 		"builtin-modules": "5.0.0",
 		"esbuild": "0.27.2",
 		"obsidian": "1.11.0",
