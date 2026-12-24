@@ -12,16 +12,19 @@ function tsFiles(dir: string): string[] {
 
 test("manifest values", () => {
   expect(read("manifest.json")).toMatchObject({
-    id: "ct-search-sync", name: "CT Search Sync", version: "0.1.0",
+    id: "ct-search-sync", name: "CT Search Sync",
     minAppVersion: "1.4.0", isDesktopOnly: false, author: "Cuong Tran",
   });
 });
 
 test("devDependencies pinned exactly", () => {
-  expect(read("package.json").devDependencies).toEqual({
-    "@types/node": "24.10.4", "builtin-modules": "5.0.0", esbuild: "0.27.2",
-    obsidian: "1.11.0", tslib: "2.8.1", typescript: "5.9.3", vitest: "4.1.12",
-  });
+  // Exact versions only (no ^ or ~ ranges). The versions themselves are free to move:
+  // a literal list here failed every dependency update.
+  const deps: Record<string, string> = read("package.json").devDependencies;
+  expect(Object.keys(deps).sort()).toEqual(
+    ["@types/node", "builtin-modules", "esbuild", "obsidian", "tslib", "typescript", "vitest"],
+  );
+  for (const version of Object.values(deps)) expect(version).toMatch(/^\d+\.\d+\.\d+$/);
 });
 
 test("only src/main.ts imports obsidian", () => {
@@ -34,6 +37,7 @@ test("only src/main.ts imports obsidian", () => {
 
 test("release metadata agrees (BRAT takes the version from the tag and the manifest asset)", () => {
   const manifest = read("manifest.json");
+  expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
   expect(read("package.json").version).toBe(manifest.version);
   expect(read("versions.json")[manifest.version]).toBe(manifest.minAppVersion);
   expect(manifest.authorUrl).toBe("https://github.com/cuongtransc");
@@ -55,4 +59,10 @@ test.each(workflows)("$name: actions pinned by commit, no default token scope, n
   for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
   expect(text).toMatch(/^permissions:\s*\{\}\s*$/m);
   expect(text).toMatch(/persist-credentials: false/);
+});
+
+test("release build restores no cache and dependency install scripts stay off", () => {
+  const release = workflows.find((w) => w.name === "release.yml")!.text;
+  expect(release).not.toMatch(/^\s*cache:/m);
+  expect(readFileSync(join(__dirname, "..", ".npmrc"), "utf8")).toMatch(/^ignore-scripts=true$/m);
 });
