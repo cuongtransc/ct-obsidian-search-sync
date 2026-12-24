@@ -10,7 +10,8 @@
 #   BRANCH          default: main and the current branch
 #
 # The history check fails on:
-#   - a commit author or committer email other than `git config user.email`
+#   - a commit author email other than `git config user.email`, or a committer
+#     email other than that or GitHub's own (merges made on github.com)
 #   - a home-directory path (/Users/<name>, /home/<name>) in a diff or message
 #   - a match of any regex in <git-dir>/publish-deny (one per line, local only,
 #     for names that must not appear: private vaults, hosts, old emails)
@@ -49,7 +50,10 @@ done
 # --- history check ---------------------------------------------------------
 fail=0
 email="$(git config user.email)"
-bad_ids="$(git log --format='%ae%n%ce' "${branches[@]}" | sort -u | grep -vxF "$email" || true)"
+bad_ids="$({
+  git log --format='%ae' "${branches[@]}"
+  git log --format='%ce' "${branches[@]}" | grep -vxF 'noreply@github.com' || true
+} | sort -u | grep -vxF "$email" || true)"
 if [ -n "$bad_ids" ]; then
   echo "publish: commits carry an email other than $email:" >&2
   echo "$bad_ids" | sed 's/^/  /' >&2
