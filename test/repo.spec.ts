@@ -31,3 +31,15 @@ test("only src/main.ts imports obsidian", () => {
     .filter((f) => /from\s+["']obsidian["']/.test(readFileSync(f, "utf8")));
   expect(offenders).toEqual([]);
 });
+
+test("release metadata agrees (BRAT takes the version from the tag and the manifest asset)", () => {
+  const manifest = read("manifest.json");
+  expect(read("package.json").version).toBe(manifest.version);
+  expect(read("versions.json")[manifest.version]).toBe(manifest.minAppVersion);
+  expect(manifest.authorUrl).toBe("https://github.com/cuongtransc");
+});
+
+test("release workflow attaches the files BRAT downloads", () => {
+  const wf = readFileSync(join(__dirname, "..", ".github", "workflows", "release.yml"), "utf8");
+  expect(wf).toMatch(/gh release create "\$TAG" main\.js manifest\.json/);
+});

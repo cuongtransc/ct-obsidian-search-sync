@@ -11,6 +11,15 @@ Notebook Navigator hides folders only in its own tree. This plugin copies the ac
 - Notebook Navigator
 - Omnisearch, with the setting `Respect Obsidian's "Excluded Files"` turned on
 
+## Install with BRAT
+
+Works on desktop and mobile (iPhone, iPad, Android).
+
+1. Install and enable the community plugin **BRAT** (Obsidian42 - BRAT).
+2. Run the command `BRAT: Add a beta plugin for testing`.
+3. Paste `https://github.com/cuongtransc/ct-obsidian-search-sync` and pick the latest version.
+4. Enable **CT Search Sync** in Settings → Community plugins.
+
 ## What is synced
 
 - Only the active Notebook Navigator profile's `hiddenFolders`.
@@ -43,6 +52,14 @@ Disabling the plugin leaves the filters in place.
 mise run test
 mise run ci
 mise run ext:install   # installs into this machine's vault list; add `-- --vault <path>` for one vault
+```
+
+## Release
+
+Set the same version in `manifest.json`, `package.json` and `versions.json`, merge, then push a tag equal to that version (no `v` prefix). The `release` workflow builds and attaches `main.js` and `manifest.json` to a GitHub release, which is what BRAT downloads.
+
+```
+git tag 0.1.0 && git push origin 0.1.0
 ```
 
 ## Tested with
