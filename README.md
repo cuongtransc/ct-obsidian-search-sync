@@ -54,6 +54,10 @@ mise run ci
 mise run ext:install   # installs into this machine's vault list; add `-- --vault <path>` for one vault
 ```
 
+## Publish
+
+`mise run publish` pushes `main` and the current branch to every remote. It first checks the whole history: commit emails, home-directory paths, the local deny list in `.git/publish-deny` (one regex per line) and a `betterleaks` secret scan. Any hit stops the push. `-- -n` prints the plan only; `-- -f` allows replacing a remote branch whose history differs.
+
 ## Release
 
 Set the same version in `manifest.json`, `package.json` and `versions.json`, merge, then push a tag equal to that version (no `v` prefix). The `release` workflow builds and attaches `main.js` and `manifest.json` to a GitHub release, which is what BRAT downloads.
