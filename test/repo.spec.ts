@@ -56,3 +56,9 @@ test.each(workflows)("$name: actions pinned by commit, no default token scope, n
   expect(text).toMatch(/^permissions:\s*\{\}\s*$/m);
   expect(text).toMatch(/persist-credentials: false/);
 });
+
+test("release build restores no cache and dependency install scripts stay off", () => {
+  const release = workflows.find((w) => w.name === "release.yml")!.text;
+  expect(release).not.toMatch(/^\s*cache:/m);
+  expect(readFileSync(join(__dirname, "..", ".npmrc"), "utf8")).toMatch(/^ignore-scripts=true$/m);
+});
