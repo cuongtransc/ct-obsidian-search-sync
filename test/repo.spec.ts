@@ -31,3 +31,28 @@ test("only src/main.ts imports obsidian", () => {
     .filter((f) => /from\s+["']obsidian["']/.test(readFileSync(f, "utf8")));
   expect(offenders).toEqual([]);
 });
+
+test("release metadata agrees (BRAT takes the version from the tag and the manifest asset)", () => {
+  const manifest = read("manifest.json");
+  expect(read("package.json").version).toBe(manifest.version);
+  expect(read("versions.json")[manifest.version]).toBe(manifest.minAppVersion);
+  expect(manifest.authorUrl).toBe("https://github.com/cuongtransc");
+});
+
+test("release workflow attaches the files BRAT downloads", () => {
+  const wf = readFileSync(join(__dirname, "..", ".github", "workflows", "release.yml"), "utf8");
+  expect(wf).toMatch(/gh release create "\$TAG" main\.js manifest\.json/);
+});
+
+const workflows = ["ci.yml", "release.yml"].map((n) => ({
+  name: n,
+  text: readFileSync(join(__dirname, "..", ".github", "workflows", n), "utf8"),
+}));
+
+test.each(workflows)("$name: actions pinned by commit, no default token scope, no stored credentials", ({ text }) => {
+  const uses = [...text.matchAll(/uses:\s*(\S+)/g)].map((m) => m[1]);
+  expect(uses.length).toBeGreaterThan(0);
+  for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
+  expect(text).toMatch(/^permissions:\s*\{\}\s*$/m);
+  expect(text).toMatch(/persist-credentials: false/);
+});

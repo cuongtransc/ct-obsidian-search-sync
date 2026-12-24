@@ -4,7 +4,7 @@ min_version = "2026.9.0"
 experimental = true # [deps] is experimental
 
 [tools]
-node = "24.22.3"
+node = "24.24.0"
 
 [deps.npm]
 auto = true
@@ -46,3 +46,7 @@ run = "rm -rf dist node_modules"
 description = "Install the built plugin into this machine's Obsidian vaults"
 depends = ["build"]
 run = "obsidian-plugin-install"
+
+[tasks.publish]
+description = "Check the history for private data and secrets, then push branches to every remote"
+run = "bash scripts/publish.sh"
