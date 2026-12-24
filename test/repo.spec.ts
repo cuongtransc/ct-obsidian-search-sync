@@ -43,3 +43,16 @@ test("release workflow attaches the files BRAT downloads", () => {
   const wf = readFileSync(join(__dirname, "..", ".github", "workflows", "release.yml"), "utf8");
   expect(wf).toMatch(/gh release create "\$TAG" main\.js manifest\.json/);
 });
+
+const workflows = ["ci.yml", "release.yml"].map((n) => ({
+  name: n,
+  text: readFileSync(join(__dirname, "..", ".github", "workflows", n), "utf8"),
+}));
+
+test.each(workflows)("$name: actions pinned by commit, no default token scope, no stored credentials", ({ text }) => {
+  const uses = [...text.matchAll(/uses:\s*(\S+)/g)].map((m) => m[1]);
+  expect(uses.length).toBeGreaterThan(0);
+  for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
+  expect(text).toMatch(/^permissions:\s*\{\}\s*$/m);
+  expect(text).toMatch(/persist-credentials: false/);
+});
