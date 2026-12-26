@@ -5,6 +5,7 @@ const P = "CT Search Sync:";
 export function createNotifier(show: (msg: string) => void, configDir: string) {
   const shownTick = new Set<string>();
   let omnisearchShown = false;
+  let manualShown = false;
 
   function message(result: SyncResult): string {
     switch (result.kind) {
@@ -42,6 +43,11 @@ export function createNotifier(show: (msg: string) => void, configDir: string) {
       if (omnisearchShown || hideExcluded !== false || count <= 0) return;
       omnisearchShown = true;
       show(`${P} turn on the Omnisearch setting Respect Obsidian's "Excluded Files" to hide synced folders.`);
+    },
+    manualEntry(): void {
+      if (manualShown) return;
+      manualShown = true;
+      show(`${P} some hidden notes stay out of search because of an entry you added to Excluded files. Remove it in Settings → Files and links, then restart Obsidian.`);
     },
   };
 }

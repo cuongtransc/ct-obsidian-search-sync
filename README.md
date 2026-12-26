@@ -52,7 +52,7 @@ When Notebook Navigator's "show hidden items" toggle is on, the plugin treats th
 
 ### Hidden notes stay out of search with "show hidden items" on
 
-The folder is probably also in Obsidian's Excluded files because you added it there by hand. The plugin removes only the filters it added itself, so your own entry keeps the folder out of search whatever Notebook Navigator shows.
+The folder is probably also in Obsidian's Excluded files because you added it there by hand. The plugin removes only the filters it added itself, so your own entry keeps the folder out of search whatever Notebook Navigator shows. While "show hidden items" is on, the plugin shows one notice per session if it finds such an entry.
 
 1. Hide the folder in Notebook Navigator, if it is not hidden there yet. Do this first, or its notes show up in search in between.
 2. Remove your entry in Settings → Files and links → Excluded files.
