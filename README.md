@@ -48,6 +48,18 @@ Omnisearch ignores Excluded-files changes after startup, so on unhide the plugin
 
 When Notebook Navigator's "show hidden items" toggle is on, the plugin treats the hidden-folder list as empty: all managed filters are released and the results are re-indexed, so they reappear after a few seconds. The toggle is per device. Turning it off hides them again immediately.
 
+## Troubleshooting
+
+### Hidden notes stay out of search with "show hidden items" on
+
+The folder is probably also in Obsidian's Excluded files because you added it there by hand. The plugin removes only the filters it added itself, so your own entry keeps the folder out of search whatever Notebook Navigator shows.
+
+1. Hide the folder in Notebook Navigator, if it is not hidden there yet. Do this first, or its notes show up in search in between.
+2. Remove your entry in Settings → Files and links → Excluded files.
+3. Restart Obsidian. Omnisearch does not index the folder again until then, because the plugin re-indexes only what its own filters released.
+
+From then on, choose hidden folders in Notebook Navigator only.
+
 ## Side effects
 
 Excluded files also apply to core Search, Graph view, Quick Switcher and link suggestions. Hidden folders vanish from those too.
@@ -63,6 +75,7 @@ Disabling the plugin leaves the filters in place. Run `Remove synced filters` fi
 
 - The plugin makes no network requests.
 - It never reads note content. It reads Notebook Navigator's settings, one Omnisearch setting and file paths, and writes Obsidian's `Excluded files` setting and its own `data.json`.
+- Hiding a folder only removes it from search results. The files stay readable on disk and to other plugins, so do not rely on it to protect sensitive notes.
 - To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Development
