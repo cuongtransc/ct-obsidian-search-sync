@@ -114,7 +114,7 @@ The design, the implementation plan and its review are in [docs/](docs/00-index.
 
 ## Tested with
 
-Obsidian 1.15.1, Notebook Navigator 3.5.3, Omnisearch 1.32.0, on desktop.
+Obsidian 1.15.1, Notebook Navigator 3.5.3 and 3.6.2, Omnisearch 1.32.0, on desktop.
 
 ## License
 
