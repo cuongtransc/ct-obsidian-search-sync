@@ -56,3 +56,12 @@ test("omnisearch reminder once, only when off and filters exist", () => {
     "CT Search Sync: turn on the Omnisearch setting Respect Obsidian's \"Excluded Files\" to hide synced folders.",
   ]);
 });
+
+test("manual entry warning once per session, without folder names", () => {
+  const { shown, n } = make();
+  n.manualEntry();
+  n.manualEntry();
+  expect(shown).toEqual([
+    "CT Search Sync: some hidden notes stay out of search because of an entry you added to Excluded files. Remove it in Settings → Files and links, then restart Obsidian.",
+  ]);
+});
